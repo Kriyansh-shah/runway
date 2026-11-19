@@ -10,6 +10,8 @@ abstract final class PhIcons {
   static const sparkle = IconData(0xe6a2, fontFamily: 'PhosphorRegular');
   static const usersThree = IconData(0xe68e, fontFamily: 'PhosphorRegular');
   static const at = IconData(0xe0ac, fontFamily: 'PhosphorRegular');
+  static const speakerHigh = IconData(0xe44a, fontFamily: 'PhosphorRegular');
+  static const speakerSlash = IconData(0xe45a, fontFamily: 'PhosphorRegular');
   static const backspace = IconData(0xe0ae, fontFamily: 'PhosphorRegular');
   static const notePencil = IconData(0xe34c, fontFamily: 'PhosphorRegular');
   static const microphone = IconData(0xe326, fontFamily: 'PhosphorRegular');

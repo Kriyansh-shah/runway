@@ -440,6 +440,7 @@ class BudgetData {
     this.needsSetup = false,
     this.appLock = false,
     this.reminders = const ReminderSettings(),
+    this.tourSound = const TourSoundSettings(),
   });
 
   final Term term;
@@ -479,6 +480,9 @@ class BudgetData {
 
   /// Reminders turned on on this device.
   final ReminderSettings reminders;
+
+  /// What the tour sounds like on this device.
+  final TourSoundSettings tourSound;
 }
 
 /// Which reminders the person turned on, on this device.
@@ -533,4 +537,41 @@ enum TourProgress {
 
   /// Finished or skipped; only Settings shows it again.
   seen,
+}
+
+/// What the first-run tour sounds like.
+enum TourSound {
+  off('No sound'),
+  chimes('Chimes'),
+  voice('Chimes + voice');
+
+  const TourSound(this.label);
+  final String label;
+}
+
+/// The tour's sound, and which of the phone's voices Mochi uses. Kept on
+/// this device.
+class TourSoundSettings {
+  const TourSoundSettings({this.sound = TourSound.chimes, this.voice});
+
+  final TourSound sound;
+
+  /// The phone's id for the chosen voice, or null for the best one it has.
+  final String? voice;
+
+  TourSoundSettings copyWith({TourSound? sound, String? voice}) =>
+      TourSoundSettings(sound: sound ?? this.sound, voice: voice ?? this.voice);
+
+  /// For storage: "voice|com.apple.voice.premium.en-US.Zoe".
+  String encode() => '${sound.name}|${voice ?? ''}';
+
+  static TourSoundSettings decode(String? value) {
+    if (value == null) return const TourSoundSettings();
+    final [sound, ...rest] = value.split('|');
+    final voice = rest.join('|');
+    return TourSoundSettings(
+      sound: TourSound.values.asNameMap()[sound] ?? TourSound.chimes,
+      voice: voice.isEmpty ? null : voice,
+    );
+  }
 }

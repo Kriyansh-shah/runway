@@ -8,6 +8,7 @@ import 'package:runway/app/auth.dart';
 import 'package:runway/app/features.dart';
 import 'package:runway/app/models.dart';
 import 'package:runway/app/repository.dart';
+import 'package:runway/app/tour_audio.dart';
 import 'package:runway/main.dart';
 import 'package:runway/screens/first_run_tour.dart';
 import 'package:runway/screens/settings_screen.dart';
@@ -24,6 +25,31 @@ Future<void> settle(
   }
 }
 
+/// Records what the tour asked to play.
+class _Audio implements TourAudio {
+  final cues = <TourCue>[];
+  final said = <String>[];
+  int stops = 0;
+
+  @override
+  bool get supported => true;
+
+  @override
+  Future<void> cue(TourCue cue) async => cues.add(cue);
+
+  @override
+  Future<List<TourVoice>> voices() async => const [
+    TourVoice(id: 'zoe', name: 'Zoe', locale: 'en-US', quality: 2),
+    TourVoice(id: 'fred', name: 'Fred', locale: 'en-US'),
+  ];
+
+  @override
+  Future<void> say(String text, {String? voice}) async => said.add(text);
+
+  @override
+  Future<void> stop() async => stops++;
+}
+
 void main() {
   final now = DateTime(2026, 10, 2, 15);
 
@@ -36,6 +62,8 @@ void main() {
   Future<MockBudgetRepository> launch(
     WidgetTester tester, {
     TourProgress tour = TourProgress.notSeen,
+    TourAudio audio = const NoTourAudio(),
+    TourSound sound = TourSound.chimes,
   }) async {
     tester.view.physicalSize = const Size(1290, 2796);
     tester.view.devicePixelRatio = 3;
@@ -48,7 +76,8 @@ void main() {
       data: MockBudgetRepository.seed(now),
       user: const UserProfile(name: 'Maya Lopez', email: 'maya@uni.edu'),
       clock: () => now,
-    );
+      tourAudio: audio,
+    )..setTourSound(TourSoundSettings(sound: sound));
     await tester.pumpWidget(RunwayApp(state: state, intro: false));
     await settle(tester, const Duration(seconds: 2));
     return repo;
@@ -138,5 +167,74 @@ void main() {
     await settle(tester);
     expect(find.text('hey Maya!\nwant a quick tour?'), findsOneWidget);
     expect(find.text('No thanks'), findsOneWidget);
+  });
+
+  group('sound', () {
+    testWidgets('chimes play without a voice', (tester) async {
+      final audio = _Audio();
+      await launch(tester, audio: audio);
+      expect(audio.cues, [TourCue.sparkle]);
+      await tester.tap(find.text('Show me'));
+      await settle(tester);
+      expect(audio.cues, [TourCue.sparkle, TourCue.chime]);
+      expect(audio.said, isEmpty);
+    });
+
+    testWidgets('the voice greets by name and reads each step', (tester) async {
+      final audio = _Audio();
+      await launch(tester, audio: audio, sound: TourSound.voice);
+      expect(audio.said.single, startsWith('Hey Maya! Want a quick tour?'));
+      await tester.tap(find.text('Show me'));
+      await settle(tester);
+      expect(audio.said.last, startsWith('This is your number for today'));
+    });
+
+    testWidgets('no sound stays silent', (tester) async {
+      final audio = _Audio();
+      await launch(tester, audio: audio, sound: TourSound.off);
+      await tester.tap(find.text('Show me'));
+      await settle(tester);
+      expect(audio.cues, isEmpty);
+      expect(audio.said, isEmpty);
+    });
+
+    testWidgets('the speaker button mutes and brings the sound back', (
+      tester,
+    ) async {
+      final audio = _Audio();
+      await launch(tester, audio: audio, sound: TourSound.voice);
+      final state = AppScope.read(tester.element(find.byType(FirstRunTour)));
+      await tester.tap(find.bySemanticsLabel('Mute the tour'));
+      await settle(tester);
+      expect(state.tourSound.sound, TourSound.off);
+      expect(audio.stops, greaterThan(0));
+
+      await tester.tap(find.bySemanticsLabel('Turn tour sound on'));
+      await settle(tester);
+      expect(state.tourSound.sound, TourSound.voice);
+      expect(audio.said.last, startsWith('Hey Maya!'));
+    });
+
+    testWidgets('Settings picks the sound and the voice', (tester) async {
+      final audio = _Audio();
+      await launch(tester, audio: audio, tour: TourProgress.seen);
+      final state = AppScope.read(tester.element(find.byType(Scaffold).first));
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is Pressable && w.semanticLabel == 'Settings',
+        ),
+      );
+      await settle(tester);
+      await tester.tap(find.text('Chimes + voice'));
+      await settle(tester);
+      expect(state.tourSound.sound, TourSound.voice);
+      expect(audio.said.last, startsWith('Hi, I\'m Mochi!'));
+
+      await tester.tap(find.text('Mochi\'s voice'));
+      await settle(tester);
+      await tester.tap(find.text('Fred'));
+      await settle(tester);
+      expect(state.tourSound.voice, 'fred');
+    });
   });
 }
