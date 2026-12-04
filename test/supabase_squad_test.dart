@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:runway/app/squad.dart';
 import 'package:runway/app/supabase_squad.dart';
@@ -32,6 +34,18 @@ void main() {
         await failsWith(Exception('SocketException: offline')),
         contains('Check your connection'),
       );
+    });
+
+    test('a request that hangs counts as no connection', () async {
+      try {
+        await SupabaseSquad.guard<void>(
+          () => Completer<void>().future,
+          timeout: const Duration(milliseconds: 10),
+        );
+        fail('the hung request never ended');
+      } on SquadException catch (e) {
+        expect(e.message, contains('Couldn\'t reach Squad'));
+      }
     });
 
     test('a reply that isn\'t shaped as expected', () async {

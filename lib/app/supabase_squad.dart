@@ -354,11 +354,18 @@ class SupabaseSquad implements SquadService {
     createdAt: DateTime.parse(r['created_at'] as String),
   );
 
-  /// Turns server and network errors into something to show.
+  /// How long a request may take before it counts as no connection.
+  static const requestTimeout = Duration(seconds: 20);
+
+  /// Turns server and network errors into something to show. A request
+  /// that hangs past [timeout] counts as no connection.
   @visibleForTesting
-  static Future<T> guard<T>(Future<T> Function() run) async {
+  static Future<T> guard<T>(
+    Future<T> Function() run, {
+    Duration timeout = requestTimeout,
+  }) async {
     try {
-      return await run();
+      return await run().timeout(timeout);
     } on SquadException {
       rethrow;
     } on PostgrestException catch (e) {
@@ -389,9 +396,10 @@ class SupabaseSquad implements SquadService {
         _ => 'Something went wrong with Squad. Try again.',
       });
     } on Object catch (e) {
-      // Network errors, and replies that don't look as expected (a cast
-      // that fails is a TypeError, not an Exception): either way the
-      // person gets a message, not a button that silently does nothing.
+      // Network errors and timeouts, and replies that don't look as
+      // expected (a cast that fails is a TypeError, not an Exception):
+      // either way the person gets a message, not a button that silently
+      // does nothing.
       debugPrint('Squad request failed: $e');
       throw const SquadException(
         'Couldn\'t reach Squad. Check your connection and try again.',
