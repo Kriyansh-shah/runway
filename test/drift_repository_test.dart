@@ -11,6 +11,7 @@ import 'package:runway/app/database.dart';
 import 'package:runway/app/drift_repository.dart';
 import 'package:runway/app/models.dart';
 import 'package:runway/app/repository.dart';
+import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
 
 /// Every test uses a real SQLite file, and "reopening" means closing the
 /// database and opening the same file again — exactly like quitting and
@@ -325,8 +326,10 @@ void main() {
     expect(data.term.startingBalance, 2500);
     expect(data.expenses.map((e) => e.amount), [12]);
     expect(data.upcoming.map((c) => c.name), ['Flight home']);
-    // Squad stays until it has a real backend.
-    expect(data.friends.length, demo.friends.length);
+    // The demo's sample people are gone: nobody real is called Aarav.
+    expect(demo.friends, isNotEmpty);
+    expect(data.friends, isEmpty);
+    expect(data.splits, isEmpty);
   });
 
   test('money coming in survives reopening, stopping and deleting', () async {
@@ -569,6 +572,347 @@ void main() {
       ),
     );
     expect((await repo.load()).incomes.single.name, 'Stipend');
+  });
+
+  /// Changes the file with plain SQLite: no app, so no upgrade runs.
+  void editFile(void Function(Database db) change) {
+    final db = sqlite3.open(file.path);
+    try {
+      change(db);
+    } finally {
+      db.close();
+    }
+  }
+
+  Future<int> userVersion() async {
+    final raw = sqlite3.open(file.path);
+    try {
+      return raw.userVersion;
+    } finally {
+      raw.close();
+    }
+  }
+
+  group('upgrades that go wrong', () {
+    test('an upgrade cut short finishes on the next launch', () async {
+      var repo = openRepo();
+      await repo.load();
+      await repo.close();
+      open.remove(repo);
+
+      // An old build died after adding the first of schema 6's columns,
+      // before the version was stamped: "duplicate column" on every
+      // launch after that.
+      editFile((db) {
+        db.execute('ALTER TABLE terms DROP COLUMN saved_cents');
+        db.execute('PRAGMA user_version = 5');
+      });
+
+      repo = openRepo();
+      final data = await repo.load();
+      expect(data.term.name, 'Fall term');
+      await repo.saveTerm(data.term.copyWith(savingsGoal: 40));
+      expect((await repo.load()).term.savingsGoal, 40);
+      expect(await userVersion(), 8);
+    });
+
+    test('a failed upgrade leaves the old version to try again', () async {
+      var repo = openRepo();
+      await repo.load();
+      await repo.close();
+      open.remove(repo);
+      editFile((db) {
+        db.execute('DROP TABLE jar_deposits');
+        db.execute('DROP TABLE savings_jars');
+        // A date schema 8 can't read: the upgrade fails after schema 7's
+        // tables were made.
+        db.execute("UPDATE terms SET start = 'garbled'");
+        db.execute('PRAGMA user_version = 6');
+      });
+
+      repo = openRepo();
+      await expectLater(repo.load(), throwsA(isA<FormatException>()));
+      await repo.close();
+      open.remove(repo);
+      // Rolled back as a whole: still version 6, no jar tables.
+      expect(await userVersion(), 6);
+      final raw = sqlite3.open(file.path);
+      expect(
+        raw.select(
+          "SELECT name FROM sqlite_master WHERE name = 'savings_jars'",
+        ),
+        isEmpty,
+      );
+      raw.close();
+
+      editFile(
+        (db) => db.execute(
+          "UPDATE terms SET start = '2026-08-23T00:00:00.000 -04:00'",
+        ),
+      );
+      repo = openRepo();
+      expect((await repo.load()).jars, isEmpty);
+      expect(await userVersion(), 8);
+    });
+
+    test('an older build in between, then this one again', () async {
+      var repo = openRepo();
+      await repo.load();
+      await repo.close();
+      open.remove(repo);
+      // Build 7 opens a version 8 file: it stamps 7 and saves a date its
+      // own way (local midnight with the offset).
+      editFile((db) {
+        db.execute('PRAGMA user_version = 7');
+        db.execute(
+          "UPDATE terms SET \"end\" = '2027-01-15T00:00:00.000 -05:00'",
+        );
+      });
+
+      repo = openRepo();
+      final data = await repo.load();
+      expect(data.term.end, DateTime(2027, 1, 15));
+      expect(data.term.start, DateTime(2026, 8, 23));
+      expect(await userVersion(), 8);
+    });
+
+    test('a database from a newer Runway is left alone', () async {
+      var repo = openRepo();
+      await repo.load();
+      await repo.close();
+      open.remove(repo);
+      editFile((db) => db.execute('PRAGMA user_version = 9'));
+
+      repo = openRepo();
+      await expectLater(repo.load(), throwsA(isA<DatabaseTooNewException>()));
+      await repo.close();
+      open.remove(repo);
+      expect(await userVersion(), 9);
+    });
+  });
+
+  group('calendar dates and time zones', () {
+    Future<List<String>> stored(String sql) async {
+      final raw = sqlite3.open(file.path);
+      try {
+        return [for (final r in raw.select(sql)) r.values.first as String];
+      } finally {
+        raw.close();
+      }
+    }
+
+    test('are saved as the day itself, not a moment in this zone', () async {
+      var repo = openRepo();
+      await repo.load();
+      await repo.startTerm(
+        Term(
+          name: 'Fall',
+          start: DateTime(2026, 9, 1),
+          end: DateTime(2026, 12, 15),
+          startingBalance: 1000,
+        ),
+        [
+          UpcomingCost(
+            id: 'rent',
+            emoji: '🏠',
+            name: 'Rent',
+            amount: 500,
+            dueDate: DateTime(2026, 11, 1),
+          ),
+        ],
+      );
+      await repo.addIncome(
+        Income(
+          id: 'pay',
+          name: 'Job',
+          amount: 300,
+          frequency: IncomeFrequency.biweekly,
+          firstDate: DateTime(2026, 9, 4),
+        ),
+      );
+      await repo.stopIncome('pay', DateTime(2026, 11, 27));
+      await repo.close();
+      open.remove(repo);
+
+      // Text with no zone in it reads as the same day anywhere.
+      expect(
+        await stored('SELECT start FROM terms WHERE archived_at IS NULL'),
+        ['2026-09-01T00:00:00.000Z'],
+      );
+      expect(
+        await stored("SELECT due_date FROM upcoming_costs WHERE id = 'rent'"),
+        ['2026-11-01T00:00:00.000Z'],
+      );
+      expect(await stored('SELECT first_date || ends_on FROM incomes'), [
+        '2026-09-04T00:00:00.000Z2026-11-27T00:00:00.000Z',
+      ]);
+
+      repo = openRepo();
+      final data = await repo.load();
+      expect(data.term.start, DateTime(2026, 9, 1));
+      expect(data.term.end, DateTime(2026, 12, 15));
+      expect(data.upcoming.single.dueDate, DateTime(2026, 11, 1));
+      expect(data.incomes.single.firstDate, DateTime(2026, 9, 4));
+      expect(data.incomes.single.endsOn, DateTime(2026, 11, 27));
+    });
+
+    test('saved in New York before schema 8 read the same in LA', () async {
+      var repo = openRepo();
+      await repo.load();
+      await repo.close();
+      open.remove(repo);
+      // What build 7 wrote at New York midnight. Read as moments, LA (or
+      // any zone west of New York) saw each a day early.
+      editFile((db) {
+        db.execute(
+          "UPDATE terms SET start = '2026-09-01T00:00:00.000 -04:00', "
+          "\"end\" = '2026-12-15T00:00:00.000 -05:00'",
+        );
+        db.execute(
+          "UPDATE upcoming_costs SET due_date = "
+          "'2026-11-01T00:00:00.000 -04:00' WHERE id = 'phone'",
+        );
+        db.execute('PRAGMA user_version = 7');
+      });
+
+      repo = openRepo();
+      final data = await repo.load();
+      expect(data.term.start, DateTime(2026, 9, 1));
+      expect(data.term.end, DateTime(2026, 12, 15));
+      expect(
+        data.upcoming.singleWhere((c) => c.id == 'phone').dueDate,
+        DateTime(2026, 11, 1),
+      );
+      await repo.close();
+      open.remove(repo);
+      expect(await stored('SELECT start FROM terms'), [
+        '2026-09-01T00:00:00.000Z',
+      ]);
+    });
+
+    test('the upgrade reads each kind of old value', () {
+      String day(Object v) => RunwayDatabase.utcDayText(v);
+      expect(day('2026-09-01T00:00:00.000 -04:00'), '2026-09-01T00:00:00.000Z');
+      expect(day('2026-09-01T00:00:00.000 +09:00'), '2026-09-01T00:00:00.000Z');
+      // Santiago's midnight that doesn't exist: still the day picked.
+      expect(day('2026-09-06T01:00:00.000 -03:00'), '2026-09-06T00:00:00.000Z');
+      // Already converted: left alone, so converting twice is safe.
+      expect(day('2026-09-01T00:00:00.000Z'), '2026-09-01T00:00:00.000Z');
+      // A moment with no saved zone is read in this phone's zone.
+      final noon = DateTime(2026, 9, 1, 12);
+      expect(day(noon.toUtc().toIso8601String()), '2026-09-01T00:00:00.000Z');
+      expect(
+        day(noon.millisecondsSinceEpoch ~/ 1000),
+        '2026-09-01T00:00:00.000Z',
+      );
+    });
+
+    test('a snapshot from a schema 7 phone keeps its dates', () async {
+      final repo = openRepo();
+      await repo.load();
+      final snapshot = await repo.exportSnapshot();
+      final tables = (snapshot['tables']! as Map<String, Object?>).map(
+        (k, v) => MapEntry(k, [
+          for (final r in v! as List)
+            Map<String, Object?>.of((r as Map).cast<String, Object?>()),
+        ]),
+      );
+      // Schema 7 phones sent local midnight as a moment.
+      final local = DateTime(2026, 9, 1).millisecondsSinceEpoch;
+      for (final t in tables['terms']!) {
+        t['start'] = local;
+      }
+      await repo.importSnapshot({'schema': 7, 'tables': tables});
+      expect((await repo.load()).term.start, DateTime(2026, 9, 1));
+    });
+  });
+
+  group('the demo\'s sample people', () {
+    Future<void> toVersion7({required bool setUp}) async {
+      var repo = openRepo();
+      await repo.load();
+      await repo.close();
+      open.remove(repo);
+      editFile((db) {
+        if (setUp) {
+          db.execute(
+            "INSERT INTO meta VALUES ('set_up_at', '2026-09-01T10:00:00')",
+          );
+        }
+        db.execute('PRAGMA user_version = 7');
+      });
+    }
+
+    test('are removed from budgets set up before schema 8', () async {
+      await toVersion7(setUp: true);
+      final data = await openRepo().load();
+      expect(data.friends, isEmpty);
+      expect(data.splits, isEmpty);
+    });
+
+    test('stay while it is still the demo', () async {
+      await toVersion7(setUp: false);
+      final data = await openRepo().load();
+      expect(data.friends.map((f) => f.id), ['maya', 'aarav', 'jules']);
+      expect(data.splits.map((s) => s.id), ['pizza', 'wifi']);
+    });
+
+    test('are kept if the friends aren\'t just the samples', () async {
+      await toVersion7(setUp: true);
+      editFile((db) {
+        db.execute("INSERT INTO friends VALUES ('sam', 3, 'Sam', '🐙', 0, '')");
+        db.execute('PRAGMA user_version = 7');
+      });
+      final data = await openRepo().load();
+      expect(data.friends, hasLength(4));
+    });
+  });
+
+  group('a change to something that isn\'t saved', () {
+    test('fails instead of looking saved', () async {
+      final repo = openRepo();
+      await repo.load();
+      Matcher fails() => throwsA(isA<NothingToUpdateException>());
+      await expectLater(repo.updateExpense(expense('gone', 5)), fails());
+      await expectLater(repo.restoreExpense('gone'), fails());
+      await expectLater(repo.settleSplit('gone'), fails());
+      await expectLater(
+        repo.updateUpcomingCost(
+          UpcomingCost(
+            id: 'gone',
+            emoji: '📌',
+            name: 'Gone',
+            amount: 5,
+            dueDate: DateTime(2026, 11, 1),
+          ),
+        ),
+        fails(),
+      );
+      // Ones that are there still save.
+      await repo.settleSplit('pizza');
+      await repo.restoreExpense('seed-today');
+    });
+
+    test('is undone on screen and the user is told', () async {
+      final repo = openRepo();
+      final data = await repo.load();
+      data.splits.add(
+        const BillSplit(
+          id: 'ghost',
+          person: 'Sam',
+          amount: 8,
+          note: 'Never saved',
+          theyOweYou: true,
+        ),
+      );
+      final state = AppState(repository: repo, data: data, clock: () => now);
+      addTearDown(state.dispose);
+      final problems = <SaveProblem>[];
+      state.problems.listen(problems.add);
+      state.settleSplit('ghost');
+      await pumpEventQueue(times: 100);
+      expect(problems, [SaveProblem.undone]);
+    });
   });
 
   test('a version 2 database upgrades with every term a semester', () async {

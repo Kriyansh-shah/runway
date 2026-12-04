@@ -436,7 +436,7 @@ class AppState extends ChangeNotifier {
     realSquad ? _splits.where((s) => !_sampleSplitIds.contains(s.id)) : _splits,
   );
 
-  static const _sampleSplitIds = {'pizza', 'wifi'};
+  static const _sampleSplitIds = MockBudgetRepository.sampleSplitIds;
 
   /// Who a bill can be split with when Squad isn't real: the sample
   /// friends (IOUs stay on the phone). With real squads see [friendPeople].
@@ -1574,6 +1574,11 @@ class AppState extends ChangeNotifier {
       ..clear()
       ..addAll(upcoming);
     _incomes.clear();
+    // The demo's sample people go with the demo.
+    _friends.removeWhere(
+      (f) => MockBudgetRepository.sampleFriendIds.contains(f.id),
+    );
+    _splits.removeWhere((s) => _sampleSplitIds.contains(s.id));
     _needsSetup = false;
     _changed();
     _persist(() => _repo.startTerm(term, upcoming, saved: saved));
