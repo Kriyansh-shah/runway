@@ -139,12 +139,14 @@ class _CoachScreenState extends State<CoachScreen> {
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerRight,
-                      child: Pill(
-                        label: 'Safe today ${money(s.safeToSpendToday)}',
-                        color: s.safeToSpendToday >= 0
-                            ? AppColors.lime
-                            : AppColors.red,
-                      ),
+                      child: s.termOver
+                          ? const Pill(label: 'Ended', color: AppColors.butter)
+                          : Pill(
+                              label: 'Safe today ${money(s.safeToSpendToday)}',
+                              color: s.safeToSpendToday >= 0
+                                  ? AppColors.lime
+                                  : AppColors.red,
+                            ),
                     ),
                   ),
                 ],

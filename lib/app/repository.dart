@@ -43,8 +43,13 @@ abstract interface class BudgetRepository {
   Future<void> splitBill(List<BillSplit> splits, Expense? myShare);
   Future<void> settleSplit(String splitId);
 
-  /// Saves the edited term; [added] are bills reserved for days it gained.
-  Future<void> saveTerm(Term term, {List<UpcomingCost> added = const []});
+  /// Saves the edited term; [added] are bills reserved for days it gained,
+  /// [removed] the ids of bill months after a new, earlier end.
+  Future<void> saveTerm(
+    Term term, {
+    List<UpcomingCost> added = const [],
+    List<String> removed = const [],
+  });
   Future<void> addUpcomingCost(UpcomingCost cost);
 
   /// Saves a one-off cost's new name, amount or due date.
@@ -221,6 +226,7 @@ class MockBudgetRepository implements BudgetRepository {
   Future<void> saveTerm(
     Term term, {
     List<UpcomingCost> added = const [],
+    List<String> removed = const [],
   }) async {}
 
   @override

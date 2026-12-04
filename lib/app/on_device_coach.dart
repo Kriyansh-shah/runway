@@ -178,6 +178,8 @@ class OnDeviceCoach implements AffordabilityCoach {
     if (purchaseWithoutPrice(question) != null) return local;
     // "Hi", "thanks", "bye": the rules' friendly reply, not the model's.
     if (smallTalk(question, grounding) != null) return local;
+    // Over: no purchase gets a yes or no until the next one starts.
+    if (grounding.termOver && parseQuestion(question) != null) return local;
     final assessment = local.assessment;
     final history = assessment == null ? grounding.history : null;
     // A model that can't look things up gets the spending the question is

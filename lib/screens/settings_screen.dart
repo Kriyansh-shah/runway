@@ -57,7 +57,9 @@ class SettingsScreen extends StatelessWidget {
   static String _newWhat(Term term) =>
       term.period == BudgetPeriod.monthly ? 'budget' : 'semester';
 
-  Future<void> _newSemester(BuildContext context) async {
+  /// Asks, then opens setup for the next semester or budget. Also Home's
+  /// button once a semester has ended.
+  static Future<void> startNewTerm(BuildContext context) async {
     final navigator = Navigator.of(context);
     final what = _newWhat(AppScope.read(context).term);
     final ok = await showActionSheet<bool>(
@@ -264,7 +266,7 @@ class SettingsScreen extends StatelessWidget {
                         _LinkRow(
                           icon: PhIcons.calendarBlank,
                           label: 'Start a new ${_newWhat(state.term)}',
-                          onTap: () => _newSemester(context),
+                          onTap: () => startNewTerm(context),
                         ),
                         Divider(height: 1, color: AppColors.hairline),
                         _LinkRow(
