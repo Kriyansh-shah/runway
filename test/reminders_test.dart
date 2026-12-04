@@ -87,15 +87,34 @@ void main() {
       expect(r.body, isNot(contains('\$')));
     });
 
-    test('not when 9am has already passed', () {
+    test('the morning it\'s due when 9am has already passed', () {
       // Due tomorrow, but it's 3pm today.
-      expect(
-        plan(
-          const ReminderSettings(bills: true),
-          upcoming: [cost('Rent', 850, DateTime(2026, 10, 28))],
-        ),
-        isEmpty,
+      final r = plan(
+        const ReminderSettings(bills: true),
+        upcoming: [cost('Rent', 850, DateTime(2026, 10, 28))],
+      ).single;
+      expect(r.at, DateTime(2026, 10, 28, 9));
+      expect(r.title, 'Due today');
+      expect(r.body, 'Rent (\$850.00) is due today. It\'s already set aside.');
+    });
+
+    test('a missed one joins the next day\'s reminder', () {
+      final r = plan(
+        const ReminderSettings(bills: true, checkIn: true),
+        upcoming: [
+          cost('Rent', 850, DateTime(2026, 10, 28)),
+          cost('Gym', 30, DateTime(2026, 10, 29)),
+        ],
       );
+      final bill = r.where((e) => e.title != 'Anything to log today?');
+      expect(bill.single.at, DateTime(2026, 10, 28, 9));
+      expect(bill.single.body, contains('Rent'));
+      expect(bill.single.body, contains('Gym'));
+      // Still at most one a day.
+      final days = [
+        for (final e in r) DateTime(e.at.year, e.at.month, e.at.day),
+      ];
+      expect(days.toSet().length, r.length);
     });
   });
 

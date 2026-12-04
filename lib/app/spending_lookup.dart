@@ -56,8 +56,8 @@ class SpendingHistory {
         to: DateTime(t.year, t.month, 0),
       ),
       LookupPeriod.wholeTerm => (from: dateOnly(termStart), to: t),
-      LookupPeriod.oneDay => switch (DateTime.tryParse(day ?? '')) {
-        final d? => (from: dateOnly(d), to: dateOnly(d)),
+      LookupPeriod.oneDay => switch (_realDay(day)) {
+        final d? => (from: d, to: d),
         null => null,
       },
     };
@@ -212,9 +212,11 @@ final _howMuch = RegExp(
       _spendWords.hasMatch(question) ||
       (loose && (period != null || _howMuch.hasMatch(question)));
   if (!asked) return null;
-  final names = {
-    for (final e in history.expenses) e.filedUnder.label.toLowerCase(),
-  }.where(q.contains).toList()..sort((a, b) => b.length.compareTo(a.length));
+  final names =
+      {for (final e in history.expenses) e.filedUnder.label.toLowerCase()}
+          .where((name) => _saysWord(q, name))
+          .toList()
+        ..sort((a, b) => b.length.compareTo(a.length));
   return (
     phrase: period?.$1 ?? 'so far',
     period: period?.$2 ?? LookupPeriod.wholeTerm,
@@ -266,3 +268,22 @@ String? answerSpendingQuestion(String question, SpendingHistory history) {
   }
   return buf.toString();
 }
+
+/// [day] as a date, or null if it isn't one: "2026-02-30" is no day at
+/// all, not March 2.
+DateTime? _realDay(String? day) {
+  final d = DateTime.tryParse(day ?? '');
+  if (d == null) return null;
+  final parts = RegExp(r'^\s*(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(day!);
+  if (parts != null &&
+      (int.parse(parts.group(2)!) != d.month ||
+          int.parse(parts.group(3)!) != d.day)) {
+    return null;
+  }
+  return dateOnly(d);
+}
+
+/// Whether [text] says [word] as a word of its own: "my mother" doesn't
+/// say "other", and "refund" doesn't say "fun".
+bool _saysWord(String text, String word) =>
+    RegExp('(?<![a-z0-9])${RegExp.escape(word)}(?![a-z0-9])').hasMatch(text);

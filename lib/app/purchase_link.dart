@@ -23,6 +23,11 @@ class ApplePayPurchase {
   /// "$4.50" → 4.5, "1,234.56" → 1234.56, "4,50 €" → 4.5, "0" → null.
   static double? parseAmount(String? raw) {
     if (raw == null) return null;
+    // A refund ("-\$4.50") isn't a purchase, and "1e3" isn't an amount.
+    if (RegExp(r'[-−–(]\s*\D{0,3}\d').hasMatch(raw) ||
+        RegExp(r'\d\s*[eE]\s*[-+]?\d').hasMatch(raw)) {
+      return null;
+    }
     var s = raw.replaceAll(RegExp(r'[^0-9.,]'), '');
     final dot = s.lastIndexOf('.');
     final comma = s.lastIndexOf(',');
