@@ -2229,12 +2229,25 @@ void main() {
       await tester.tap(find.text('Split a bill'));
       await settle(tester);
       expect(find.text('In a squad?'), findsNothing);
-      expect(find.text('🐼 Priya'), findsOneWidget);
+      // Squadmates aren't friends with squads off: the server would turn
+      // the split down. The money owed to Priya still shows above.
+      expect(find.text('🐼 Priya'), findsNothing);
       expect(squadMentions(tester), isEmpty);
     });
 
     testWidgets('the friend sheet doesn\'t list squads', (tester) async {
       squads.joined.add(_FakeSquad.roomies);
+      squads.expenses.add(
+        SharedExpense(
+          id: 'a',
+          squadId: 's1',
+          paidBy: 'u2',
+          description: 'Groceries',
+          totalCents: 2000,
+          shares: const {'u1': 1000, 'u2': 1000},
+          createdAt: DateTime(2026, 10, 1),
+        ),
+      );
       final state = stateWith();
       await openFriends(tester, state);
       await tester.ensureVisible(find.text('Priya'));
@@ -2242,6 +2255,9 @@ void main() {
       await settle(tester);
       expect(find.text('In Roomies'), findsNothing);
       expect(squadMentions(tester), isEmpty);
+      // What's owed can be settled, but a squadmate can't be split with.
+      expect(find.text('Settle up'), findsOneWidget);
+      expect(state.canSplitWith('u2'), isFalse);
     });
 
     testWidgets('Mochi moves to Settings, off Home', (tester) async {
@@ -2994,6 +3010,7 @@ void main() {
         isNot(contains(priya.userId)),
       );
       expect(state.friendBalances[priya.userId], -2000);
+      expect(state.balancePeople.map((p) => p.id), contains(priya.userId));
     });
 
     test('IOUs for "Sam" and "sam" in one split both save', () async {

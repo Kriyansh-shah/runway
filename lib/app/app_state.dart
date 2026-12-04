@@ -843,6 +843,26 @@ class AppState extends ChangeNotifier {
   List<Person> get friendPeople =>
       [...?_social?.friends]..sort((a, b) => a.name.compareTo(b.name));
 
+  /// The Friends list: [friendPeople], plus anyone else you still have
+  /// money with (a squadmate while squads are off, a removed friend), by
+  /// name, so no balance goes missing. Only [friendPeople] can be split
+  /// with.
+  List<Person> get balancePeople {
+    final social = _social;
+    if (social == null) return const [];
+    final friends = friendPeople;
+    final ids = {for (final f in friends) f.id};
+    return [
+      ...friends,
+      for (final id in friendBalances.keys)
+        if (!ids.contains(id)) ?social.people[id],
+    ]..sort((a, b) => a.name.compareTo(b.name));
+  }
+
+  /// Whether [personId] is a friend you can split with now.
+  bool canSplitWith(String personId) =>
+      friendPeople.any((p) => p.id == personId);
+
   /// Anyone you know or have split with, by account ID.
   Person? person(String id) => _social?.people[id];
 

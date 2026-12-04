@@ -873,14 +873,15 @@ class _SquadSwitcher extends StatelessWidget {
   }
 }
 
-/// Everyone you can split with and where you stand with each.
+/// Your friends, and anyone else you still have money with, and where you
+/// stand with each.
 class _FriendsCard extends StatelessWidget {
   const _FriendsCard();
 
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    final friends = state.friendPeople;
+    final friends = state.balancePeople;
     final balances = state.friendBalances;
     final owedToYou = balances.values
         .where((v) => v > 0)
