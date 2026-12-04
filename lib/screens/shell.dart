@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -8,6 +10,7 @@ import '../app/purchase_link.dart';
 import '../app/theme.dart';
 import '../widgets/aurora_background.dart';
 import '../widgets/celebrations.dart';
+import '../widgets/content_width.dart';
 import '../widgets/glass.dart';
 import '../widgets/pressable.dart';
 import 'coach_screen.dart';
@@ -220,8 +223,23 @@ class _ShellState extends State<Shell> {
     if (mounted) flyCoinToRing(context, from: from);
   }
 
+  /// The nav bar's distance from each side: clear of a notch in
+  /// landscape, and no wider than the tabs' content on iPad.
+  ({double left, double right}) _navSides(BuildContext context) {
+    final insets = MediaQuery.paddingOf(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final left = 16 + insets.left;
+    final right = 16 + insets.right;
+    final extra = math.max(
+      0.0,
+      (width - left - right - (maxContentWidth - 32)) / 2,
+    );
+    return (left: left + extra, right: right + extra);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final navSides = _navSides(context);
     return Scaffold(
       resizeToAvoidBottomInset: false,
       body: AuroraBackground(
@@ -234,12 +252,12 @@ class _ShellState extends State<Shell> {
                 active: i == _tab,
                 direction: i < _tab ? -1 : 1,
                 child: _visited.contains(i)
-                    ? _screens[i]
+                    ? ContentWidth(child: _screens[i])
                     : const SizedBox.shrink(),
               ),
             Positioned(
-              left: 16,
-              right: 16,
+              left: navSides.left,
+              right: navSides.right,
               bottom: MediaQuery.paddingOf(context).bottom + 10,
               child: _NavBar(
                 current: _tab,

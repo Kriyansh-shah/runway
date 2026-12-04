@@ -33,6 +33,7 @@ class CoachGrounding {
     this.savingFor = const [],
     this.putAsideToday = 0,
     this.history,
+    this.termOver = false,
   });
 
   factory CoachGrounding.fromSnapshot(
@@ -57,6 +58,7 @@ class CoachGrounding {
     savingFor: savingFor,
     putAsideToday: s.putInJarsToday,
     history: history,
+    termOver: s.termOver,
   );
 
   final double available;
@@ -92,6 +94,10 @@ class CoachGrounding {
   /// Past spending the on-device model can look things up in. Not part of
   /// [toJson]: it's asked for a piece at a time.
   final SpendingHistory? history;
+
+  /// The semester or month is over, so there's nothing to check a
+  /// purchase against until the next one starts.
+  final bool termOver;
 
   Map<String, Object> toJson() => {
     'period': period.noun,
@@ -185,12 +191,17 @@ final double deliveryOrderCost = ExpensePreset.all
     .firstWhere((p) => p.category == ExpenseCategory.delivery)
     .amount;
 
-final _dollarAmount = RegExp(r'\$\s*(\d[\d,]*(?:\.\d{1,2})?)');
+/// A price: "1,234.56" or "1234", with commas only in groups of three,
+/// and not the start of something like "1.2.3" or "1,2,3".
+const _price = r'(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?!\d|,\d|\.\d)';
+
+final _dollarAmount = RegExp('\\\$\\s*($_price)');
 
 /// A number on its own, not part of a name like "PS5" or "Air Max 90s".
-final _bareAmount = RegExp(
-  r'(?<![A-Za-z\d])(\d[\d,]*(?:\.\d{1,2})?)(?![A-Za-z\d])',
-);
+final _bareAmount = RegExp('(?<![A-Za-z\\d.,])($_price)(?![A-Za-z\\d])');
+
+/// "-\$50" or "-50": money back, not a price.
+final _negative = RegExp(r'(?<![\w])[-−–]$');
 
 /// Sums like "1+1" or "5 * 3": numbers that aren't a price.
 final _arithmetic = RegExp(r'\d\s*[-+*/×÷^=]\s*\d');
@@ -215,6 +226,7 @@ final _askingTheCoach = RegExp(
     match = _bareAmount.firstMatch(text);
   }
   if (match == null) return null;
+  if (_negative.hasMatch(text.substring(0, match.start))) return null;
   final amount = double.tryParse(match.group(1)!.replaceAll(',', ''));
   // A billion dollars or more is a joke or a typo, not a purchase.
   if (amount == null || amount < 0.005 || amount >= 1e9) return null;
@@ -405,6 +417,10 @@ String? smallTalk(String text, CoachGrounding g) {
       .map((e) => e.key)
       .firstOrNull;
   if (kind == null) return null;
+  if (g.termOver && kind != _SmallTalk.thanks && kind != _SmallTalk.ok) {
+    return 'Your ${g.period.noun} has ended. Start your next one from Home '
+        'and I\'ll check purchases against it.';
+  }
   final safe = g.safeToSpendToday;
   final today = safe >= 0
       ? 'You\'ve got ${money(safe)} safe to spend today'
@@ -421,6 +437,16 @@ String? smallTalk(String text, CoachGrounding g) {
           'purchase.',
   };
 }
+
+/// What the coach says to a purchase once the semester or month is over.
+String termOverReply(CoachGrounding g) => switch (g.period) {
+  BudgetPeriod.semester =>
+    'Your semester has ended, so there\'s nothing to check that against. '
+        'Start your next semester first, then ask me again.',
+  BudgetPeriod.monthly =>
+    'Your month has ended, so there\'s nothing to check that against. '
+        'Start a new budget first, then ask me again.',
+};
 
 /// Rule-based coach that runs entirely on-device.
 class LocalCoach implements AffordabilityCoach {
@@ -446,6 +472,7 @@ class LocalCoach implements AffordabilityCoach {
         'runway, or ask what you spent, like "Spent last week?"',
       );
     }
+    if (grounding.termOver) return CoachReply.text(termOverReply(grounding));
     return CoachReply.assessment(assess(parsed.amount, parsed.item, grounding));
   }
 

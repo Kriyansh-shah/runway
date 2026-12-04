@@ -270,6 +270,14 @@ class _SplitBillSheetState extends State<SplitBillSheet> {
           _problem = e.message;
         });
       }
+    } on Object catch (e) {
+      debugPrint('Split failed: $e');
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _problem = 'Couldn\'t save that split. Try again.';
+        });
+      }
     }
   }
 

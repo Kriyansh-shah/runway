@@ -16,6 +16,7 @@ import '../widgets/category_icon.dart';
 import '../widgets/expense_inputs.dart';
 import '../widgets/celebrations.dart';
 import '../widgets/glass.dart';
+import '../widgets/gradient_button.dart';
 import '../widgets/list_row.dart';
 import '../widgets/motion.dart';
 import '../widgets/ph_icons.dart';
@@ -63,7 +64,10 @@ class _HomeScreenState extends State<HomeScreen> {
           user: state.user,
         ),
       ),
-      _HeroRing(s: s),
+      if (s.termOver)
+        _TermOver(key: homeRingKey, s: s, period: state.term.period)
+      else
+        _HeroRing(s: s),
       if (state.weekRecap case final recap?) _WeekRecapCard(recap),
       if (state.offerSavingsGoal) const _SavingsPrompt(),
       _RunwayCard(key: tourRunwayKey, s: s, costs: state.comingUp),
@@ -189,12 +193,14 @@ class _CompactBar extends StatelessWidget {
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerRight,
-                  child: Pill(
-                    label: 'Safe today ${money(s.safeToSpendToday)}',
-                    color: s.safeToSpendToday >= 0
-                        ? AppColors.lime
-                        : AppColors.red,
-                  ),
+                  child: s.termOver
+                      ? const Pill(label: 'Ended', color: AppColors.butter)
+                      : Pill(
+                          label: 'Safe today ${money(s.safeToSpendToday)}',
+                          color: s.safeToSpendToday >= 0
+                              ? AppColors.lime
+                              : AppColors.red,
+                        ),
                 ),
               ),
             ],
@@ -346,6 +352,41 @@ class _StreakChip extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// In place of the ring once the semester is over: a daily number would
+/// hand out everything that's left in one day.
+class _TermOver extends StatelessWidget {
+  const _TermOver({super.key, required this.s, required this.period});
+  final RunwaySnapshot s;
+  final BudgetPeriod period;
+
+  @override
+  Widget build(BuildContext context) {
+    final semester = period == BudgetPeriod.semester;
+    return GlassCard(
+      padding: const EdgeInsets.all(22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Your ${period.noun} ended', style: AppText.title),
+          const SizedBox(height: 8),
+          Text(
+            'It ended on ${shortDate(s.termEnd)}. Start your next '
+            '${semester ? 'semester' : 'budget'} to get a daily number '
+            'again. This one stays in your history.',
+            style: AppText.body.copyWith(color: AppColors.muted),
+          ),
+          const SizedBox(height: 18),
+          GradientButton(
+            label: semester ? 'Start your next semester' : 'Start a new budget',
+            icon: PhIcons.arrowRightBold,
+            onTap: () => SettingsScreen.startNewTerm(context),
+          ),
+        ],
       ),
     );
   }

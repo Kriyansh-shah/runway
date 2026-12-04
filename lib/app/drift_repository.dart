@@ -509,6 +509,7 @@ class DriftBudgetRepository implements BudgetRepository {
   Future<void> saveTerm(
     Term term, {
     List<UpcomingCost> added = const [],
+    List<String> removed = const [],
   }) async {
     final id = await _currentTermId();
     await _db.transaction(() async {
@@ -522,6 +523,11 @@ class DriftBudgetRepository implements BudgetRepository {
           savingsGoalCents: Value(_cents(term.savingsGoal)),
         ),
       );
+      if (removed.isNotEmpty) {
+        await (_db.delete(
+          _db.upcomingCosts,
+        )..where((c) => c.id.isIn(removed))).go();
+      }
       await _db.batch((b) {
         b.insertAll(_db.upcomingCosts, [
           for (final c in added) _costRow(c, id),

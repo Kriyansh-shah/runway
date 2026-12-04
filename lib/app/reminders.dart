@@ -56,6 +56,8 @@ class NoReminders implements ReminderScheduler {
 
 /// The next [days] days of reminders, at most one a day: a bill due the
 /// next day comes first, then Sunday's recap, then the evening check-in.
+/// A bill whose day-before reminder time has already gone (added at noon,
+/// due tomorrow) is reminded on the morning it's due instead.
 /// Nothing past the end of [term]. With [hideAmounts] (the app lock is on)
 /// bills don't show names or amounts on the lock screen.
 List<PlannedReminder> planReminders({
@@ -77,6 +79,19 @@ List<PlannedReminder> planReminders({
     if (day.isAfter(last)) break;
     DateTime at(int hour) => DateTime(day.year, day.month, day.day, hour);
     final tomorrow = DateTime(day.year, day.month, day.day + 1);
+    // Bills due on [day] whose 9am-the-day-before has already gone.
+    final dayBeforeAhead = DateTime(
+      day.year,
+      day.month,
+      day.day - 1,
+      9,
+    ).isAfter(now);
+    final dueToday = settings.bills && !dayBeforeAhead
+        ? [
+            for (final c in upcoming)
+              if (sameDay(c.dueDate, day)) c,
+          ]
+        : const <UpcomingCost>[];
     final due = settings.bills
         ? [
             for (final c in upcoming)
@@ -85,8 +100,14 @@ List<PlannedReminder> planReminders({
         : const <UpcomingCost>[];
 
     final PlannedReminder? reminder;
-    if (due.isNotEmpty && at(9).isAfter(now)) {
-      reminder = _billReminder(i, at(9), due, hideAmounts: hideAmounts);
+    if ((due.isNotEmpty || dueToday.isNotEmpty) && at(9).isAfter(now)) {
+      reminder = _billReminder(
+        i,
+        at(9),
+        due,
+        today: dueToday,
+        hideAmounts: hideAmounts,
+      );
     } else if (settings.weeklyRecap &&
         day.weekday == DateTime.sunday &&
         at(9).isAfter(now) &&
@@ -116,37 +137,52 @@ List<PlannedReminder> planReminders({
   return planned;
 }
 
+/// One reminder for the bills due tomorrow and any due [today] that
+/// missed their day-before reminder.
 PlannedReminder _billReminder(
   int day,
   DateTime at,
   List<UpcomingCost> due, {
+  List<UpcomingCost> today = const [],
   required bool hideAmounts,
 }) {
-  final String body;
-  if (hideAmounts) {
-    body = due.length == 1
-        ? 'A bill is due tomorrow. Open Runway to see it.'
-        : '${due.length} bills are due tomorrow. Open Runway to see them.';
-  } else if (due.length == 1) {
-    final c = due.single;
-    body =
-        '${c.name} (${money(c.amount)}) is due tomorrow. It\'s already set '
-        'aside.';
-  } else {
-    final names = [for (final c in due) c.name];
-    final total = due.fold<double>(0, (s, c) => s + c.amount);
-    body =
-        '${names.take(names.length - 1).join(', ')} and ${names.last} '
-        '(${money(total)} in all) are due tomorrow. They\'re already set '
-        'aside.';
-  }
+  final body = [
+    if (today.isNotEmpty) _billsDue(today, 'today', hideAmounts: hideAmounts),
+    if (due.isNotEmpty) _billsDue(due, 'tomorrow', hideAmounts: hideAmounts),
+  ].join(' ');
   return PlannedReminder(
     id: day * 10 + 1,
     at: at,
-    title: hideAmounts ? 'Bill reminder' : 'Due tomorrow',
+    title: hideAmounts
+        ? 'Bill reminder'
+        : today.isNotEmpty
+        ? 'Due today'
+        : 'Due tomorrow',
     body: body,
     tap: ReminderTap.home,
   );
+}
+
+/// "Rent (\$850) is due tomorrow. It's already set aside."
+String _billsDue(
+  List<UpcomingCost> due,
+  String when, {
+  required bool hideAmounts,
+}) {
+  if (hideAmounts) {
+    return due.length == 1
+        ? 'A bill is due $when. Open Runway to see it.'
+        : '${due.length} bills are due $when. Open Runway to see them.';
+  }
+  if (due.length == 1) {
+    final c = due.single;
+    return '${c.name} (${money(c.amount)}) is due $when. It\'s already set '
+        'aside.';
+  }
+  final names = [for (final c in due) c.name];
+  final total = due.fold<double>(0, (s, c) => s + c.amount);
+  return '${names.take(names.length - 1).join(', ')} and ${names.last} '
+      '(${money(total)} in all) are due $when. They\'re already set aside.';
 }
 
 /// Whether Home has a recap for the week ending the day before [sunday]:

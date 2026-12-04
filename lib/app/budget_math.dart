@@ -23,6 +23,7 @@ class RunwaySnapshot {
     required this.everydaySpent,
     required this.daysLeft,
     required this.daysElapsed,
+    this.termOver = false,
   });
 
   final DateTime today;
@@ -70,6 +71,10 @@ class RunwaySnapshot {
 
   /// Days elapsed in term, counting today.
   final int daysElapsed;
+
+  /// Today is past the term's last day. The daily numbers would hand out
+  /// everything left in one day, so screens ask for the next term instead.
+  final bool termOver;
 
   /// available = balance − reserved upcoming costs − savings goal
   double get available => balance - reserved - savingsGoal;
@@ -197,6 +202,7 @@ RunwaySnapshot computeRunway({
     everydaySpent: everyday,
     daysLeft: math.max(1, daysBetween(day, term.end) + 1),
     daysElapsed: math.max(1, daysBetween(term.start, day) + 1),
+    termOver: day.isAfter(dateOnly(term.end)),
   );
 }
 

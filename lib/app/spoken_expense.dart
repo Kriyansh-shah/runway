@@ -22,7 +22,7 @@ class SpokenExpense {
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .toList();
-    final found = _digitAmount(words) ?? _wordAmount(words);
+    final found = _amount(words);
     if (found != null) words.removeRange(found.start, found.end);
     return SpokenExpense(amount: found?.amount, note: _note(words));
   }
@@ -57,38 +57,77 @@ class SpokenExpense {
   };
 }
 
-typedef _Found = ({int start, int end, double amount});
+/// Where the amount was said and what it is. [amount] is null for a
+/// refund ("-5 dollars"): not something spent. [money] is true when it was
+/// said as money ("\$8", "8 dollars", "75 cents"), not just a number.
+typedef _Found = ({int start, int end, double? amount, bool money});
 
-/// "$4.50", "12 dollars", "12.50", "20 bucks and 50 cents", "1,200".
+/// The amount in [words]: the first one said as money, else the first
+/// number. "2 coffees for 8 dollars" is \$8, "4.50 coffee" \$4.50.
+_Found? _amount(List<String> words) {
+  final digits = _digitAmount(words);
+  if (digits != null && digits.money) return digits;
+  return _wordAmount(words) ?? digits;
+}
+
+/// "\$4.50", "12 dollars", "12.50", "20 bucks and 50 cents", "1,200",
+/// "75 cents". The first one said as money, else the first number.
 _Found? _digitAmount(List<String> words) {
   final number = RegExp(r'^\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$');
+  _Found? first;
   for (var i = 0; i < words.length; i++) {
-    final m = number.firstMatch(_trimPunctuation(words[i]));
+    final word = _trimPunctuation(words[i]);
+    final m = number.firstMatch(word);
     if (m == null) continue;
+    final dollars = int.parse(m.group(1)!.replaceAll(',', ''));
     var cents = m.group(2) == null
         ? 0
         : int.parse(m.group(2)!.padRight(2, '0'));
+    var money = word.startsWith(r'$');
     var end = i + 1;
-    if (end < words.length && _isCurrency(words[end])) end++;
-    // "and 50 cents"
-    if (end + 2 < words.length &&
-        words[end].toLowerCase() == 'and' &&
-        RegExp(r'^\d{1,2}$').hasMatch(words[end + 1]) &&
-        _plain(words[end + 2]).startsWith('cent')) {
-      cents = int.parse(words[end + 1]);
-      end += 3;
+    double amount;
+    if (!money &&
+        m.group(2) == null &&
+        end < words.length &&
+        _plain(words[end]).startsWith('cent')) {
+      // "75 cents"
+      amount = dollars / 100;
+      money = true;
+      end++;
+    } else {
+      if (end < words.length && _isCurrency(words[end])) {
+        money = true;
+        end++;
+      }
+      // "and 50 cents". After "\$5.25" the cents were already said; the
+      // first ones count and the rest is dropped with it.
+      if (end + 2 < words.length &&
+          words[end].toLowerCase() == 'and' &&
+          RegExp(r'^\d{1,2}$').hasMatch(words[end + 1]) &&
+          _plain(words[end + 2]).startsWith('cent')) {
+        if (m.group(2) == null) cents = int.parse(words[end + 1]);
+        money = true;
+        end += 3;
+      }
+      amount = dollars + cents / 100;
     }
-    final dollars = int.parse(m.group(1)!.replaceAll(',', ''));
-    final amount = dollars + cents / 100;
     if (amount <= 0 || amount >= 100000) continue;
-    return (start: i, end: end, amount: amount);
+    final found = (
+      start: i,
+      end: end,
+      // "-5 dollars" is money back, not money spent.
+      amount: RegExp(r'^[-−–]\$?\d').hasMatch(words[i]) ? null : amount,
+      money: money,
+    );
+    if (money) return found;
+    first ??= found;
   }
-  return null;
+  return first;
 }
 
 /// "twelve dollars", "forty five bucks", "a hundred and twenty dollars".
-/// Only counted when "dollars" or "bucks" follows, so "two coffees" stays
-/// a note.
+/// Only counted when "dollars", "bucks" or "cents" follows, so "two
+/// coffees" stays a note.
 _Found? _wordAmount(List<String> words) {
   for (var i = 0; i < words.length; i++) {
     var j = i;
@@ -114,10 +153,12 @@ _Found? _wordAmount(List<String> words) {
       if (w != 'and' && w != 'a') any = true;
       j++;
     }
-    if (!any || j >= words.length || !_isCurrency(words[j])) continue;
-    final amount = (total + current).toDouble();
+    if (!any || j >= words.length) continue;
+    final cents = _plain(words[j]).startsWith('cent');
+    if (!cents && !_isCurrency(words[j])) continue;
+    final amount = (total + current) / (cents ? 100 : 1);
     if (amount <= 0 || amount >= 100000) continue;
-    return (start: i, end: j + 1, amount: amount);
+    return (start: i, end: j + 1, amount: amount, money: true);
   }
   return null;
 }

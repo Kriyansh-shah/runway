@@ -22,6 +22,7 @@ import 'app/models.dart';
 import 'app/on_device_coach.dart';
 import 'app/quick_log.dart';
 import 'app/reminders.dart';
+import 'app/screen_privacy.dart';
 import 'app/squad.dart';
 import 'app/supabase_accounts.dart';
 import 'app/supabase_budget_backups.dart';
@@ -151,6 +152,8 @@ Future<void> main() async {
   if (Features.socialTab && state.account != null) {
     unawaited(state.refreshSquad());
   }
+  // Today's numbers move on at midnight while the app is open.
+  state.refreshForToday();
   unawaited(state.checkForWeekRecap());
   ready = state;
   if (launchTap case final tap?) state.reminderTapped(tap);
@@ -178,8 +181,20 @@ Future<void> main() async {
     state.addListener(shareWithSiri);
     shareWithSiri();
   }
+  // With the app lock on, Android keeps balances out of Recents and
+  // screenshots.
+  if (ScreenPrivacy.available) {
+    var secure = state.appLockEnabled;
+    unawaited(ScreenPrivacy.setSecure(secure));
+    state.addListener(() {
+      if (state.appLockEnabled == secure) return;
+      secure = state.appLockEnabled;
+      unawaited(ScreenPrivacy.setSecure(secure));
+    });
+  }
   AppLifecycleListener(
     onResume: () {
+      state.refreshForToday();
       unawaited(syncThenNewMonth());
       unawaited(state.checkForWeekRecap());
       state.refreshReminders();

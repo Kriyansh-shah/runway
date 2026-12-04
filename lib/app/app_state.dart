@@ -416,8 +416,12 @@ class AppState extends ChangeNotifier {
   /// What Siri needs to answer "how much can I spend today?" without
   /// opening the app (see ios/Runner/VoiceLog.swift). Null before setup.
   /// Days are local "yyyy-mm-dd" keys, so Siri can tell if it's stale.
+  /// With the app lock on there are no numbers at all, only that it's
+  /// locked: Siri then says to open Runway, and nothing readable is left
+  /// on the phone outside the app.
   Map<String, Object?>? get siriSummary {
     if (_needsSetup) return null;
+    if (_appLock) return const {'locked': true};
     final s = _snapshot;
     final now = today;
     String key(DateTime d) =>
@@ -1131,8 +1135,10 @@ class AppState extends ChangeNotifier {
     String? squadId,
     CustomCategory? custom,
   }) async {
+    if (totalCents > maxSplitCents) {
+      throw const SquadException('Splits go up to \$100,000.');
+    }
     if (totalCents <= 0 ||
-        totalCents > maxSplitCents ||
         shares.isEmpty ||
         shares.values.any((c) => c < 0) ||
         shares.values.fold(0, (a, b) => a + b) != totalCents) {
@@ -1381,10 +1387,19 @@ class AppState extends ChangeNotifier {
     final added = term.end.isAfter(_term.end)
         ? _billsDue(from: _dayAfter(_term.end), to: term.end)
         : <UpcomingCost>[];
+    // A shorter one stops reserving the months it lost. One-off costs
+    // stay: the person added those dates themselves.
+    final end = dateOnly(term.end);
+    final removed = [
+      for (final c in _upcoming)
+        if (c.billId != null && dateOnly(c.dueDate).isAfter(end)) c.id,
+    ];
     _term = term;
-    _upcoming.addAll(added);
+    _upcoming
+      ..removeWhere((c) => removed.contains(c.id))
+      ..addAll(added);
     _changed();
-    _persist(() => _repo.saveTerm(term, added: added));
+    _persist(() => _repo.saveTerm(term, added: added, removed: removed));
   }
 
   /// With [monthly], [cost] is the first month of a repeating bill, and
@@ -1866,6 +1881,30 @@ class AppState extends ChangeNotifier {
     _replanReminders();
   }
 
+  /// Works today's numbers out again once the day has changed: the app
+  /// left open overnight, or brought back the next morning. Nothing new
+  /// was logged, but "Safe today" and Siri's copy start a new day.
+  void refreshForToday() {
+    if (_disposed) return;
+    _scheduleMidnight();
+    if (today == _snapshot.today) return;
+    _changed();
+  }
+
+  Timer? _midnight;
+
+  /// Calls [refreshForToday] just after the next local midnight, while
+  /// the app is open.
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    final now = _clock();
+    final next = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(
+      next.difference(now) + const Duration(seconds: 1),
+      refreshForToday,
+    );
+  }
+
   // ------------------------------------------------------------ reminders
 
   final ReminderScheduler reminderScheduler;
@@ -2003,6 +2042,7 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _replan?.cancel();
+    _midnight?.cancel();
     sync.dispose();
     unawaited(_problems.close());
     super.dispose();
