@@ -8,9 +8,11 @@ import '../app/budget_math.dart';
 import '../app/features.dart';
 import '../app/models.dart';
 import '../app/theme.dart';
+import '../app/tour_audio.dart';
 import '../widgets/celebrations.dart';
 import '../widgets/gradient_button.dart';
 import '../widgets/mochi.dart';
+import '../widgets/ph_icons.dart';
 import '../widgets/pressable.dart';
 
 /// What the tour points at, besides the ring ([homeRingKey]).
@@ -26,6 +28,7 @@ class _Stop {
     required this.name,
     required this.title,
     required this.body,
+    required this.spoken,
     this.round = false,
     this.onHome = false,
   });
@@ -36,6 +39,9 @@ class _Stop {
   final String name;
   final String title;
   final String body;
+
+  /// What Mochi says out loud, when the voice is on.
+  final String spoken;
 
   /// Lit as a circle (the ring, the + button) rather than a rounded box.
   final bool round;
@@ -52,6 +58,9 @@ List<_Stop> _tourStops() => [
     body:
         'Spend under this and your money lasts. It updates every time you '
         'log something.',
+    spoken:
+        'This is your number for today. Spend under it, and your money '
+        'lasts.',
     round: true,
     onHome: true,
   ),
@@ -59,6 +68,7 @@ List<_Stop> _tourStops() => [
     tourRunwayKey,
     name: 'Runway',
     title: 'Will your money last?',
+    spoken: 'This is Runway. Covered means your money makes it to the end.',
     body:
         '“Covered” means it lasts to the end. “Days short” means cut back '
         'a little and it catches up.',
@@ -68,6 +78,7 @@ List<_Stop> _tourStops() => [
     tourAddKey,
     name: '+',
     title: 'Log spending in two taps',
+    spoken: 'Bought something? Tap plus to log it. You can even just say it.',
     body: 'Tap + whenever you buy something. Type it, or just say it.',
     round: true,
   ),
@@ -75,12 +86,16 @@ List<_Stop> _tourStops() => [
     tourSavingsKey,
     name: 'Savings',
     title: 'Put money aside',
+    spoken: 'Savings. Make a jar for something you want, and watch it fill up.',
     body: 'Make a jar for a trip or a concert and watch it fill up.',
   ),
   _Stop(
     tourCoachKey,
     name: 'Coach',
     title: 'Ask about your money',
+    spoken:
+        'Coach. Ask anything about your money, like, can I afford dinner on '
+        'Friday?',
     body:
         '“Can I afford a \$40 dinner Friday?” Coach answers from your own '
         'budget.',
@@ -91,12 +106,14 @@ List<_Stop> _tourStops() => [
             tourSocialKey,
             name: 'Squad',
             title: 'Budget with friends',
+            spoken: 'Squad. Keep a streak going with friends, and split bills.',
             body: 'Keep a streak going together and split bills.',
           )
         : _Stop(
             tourSocialKey,
             name: 'Friends',
             title: 'Split bills with friends',
+            spoken: 'Friends. Split a bill, and settle up later.',
             body: 'Add friends with a code, split a bill, and settle up later.',
           ),
 ];
@@ -137,6 +154,12 @@ class _FirstRunTourState extends State<FirstRunTour>
     duration: const Duration(milliseconds: 1500),
   );
 
+  /// The sound before muting from the tour, to bring back on unmute.
+  TourSound _unmuted = TourSound.chimes;
+
+  /// Kept to stop Mochi talking when the tour closes.
+  late TourAudio _audio;
+
   int get _last => _stops.length + 1;
   _Stop? get _stop =>
       _page >= 1 && _page <= _stops.length ? _stops[_page - 1] : null;
@@ -144,6 +167,7 @@ class _FirstRunTourState extends State<FirstRunTour>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _audio = AppScope.read(context).tourAudio;
     if (Motion.reduced(context)) {
       _pulse.stop();
     } else if (!_pulse.isAnimating) {
@@ -152,7 +176,16 @@ class _FirstRunTourState extends State<FirstRunTour>
   }
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _announce(0);
+    });
+  }
+
+  @override
   void dispose() {
+    _audio.stop();
     _glide.dispose();
     _pulse.dispose();
     super.dispose();
@@ -164,6 +197,40 @@ class _FirstRunTourState extends State<FirstRunTour>
     if (target == null || me == null || !target.attached) return null;
     final topLeft = me.globalToLocal(target.localToGlobal(Offset.zero));
     return topLeft & target.size;
+  }
+
+  /// Chime, and Mochi reads the page, as the sound setting allows.
+  void _announce(int page) {
+    final state = AppScope.read(context);
+    final sound = state.tourSound;
+    final audio = state.tourAudio;
+    if (sound.sound == TourSound.off) {
+      audio.stop();
+      return;
+    }
+    final stop = page >= 1 && page <= _stops.length ? _stops[page - 1] : null;
+    audio.cue(stop == null ? TourCue.sparkle : TourCue.chime);
+    if (sound.sound != TourSound.voice) return;
+    final line = switch (page) {
+      0 =>
+        '${_greetingName()} Want a quick tour? It only takes thirty seconds.',
+      _ when stop != null => stop.spoken,
+      _ => 'That\'s it! Log your first expense next time you buy something.',
+    };
+    audio.say(line, voice: sound.voice);
+  }
+
+  void _toggleSound() {
+    final state = AppScope.read(context);
+    final now = state.tourSound;
+    if (now.sound == TourSound.off) {
+      state.setTourSound(now.copyWith(sound: _unmuted));
+      _announce(_page);
+    } else {
+      _unmuted = now.sound;
+      state.setTourSound(now.copyWith(sound: TourSound.off));
+      state.tourAudio.stop();
+    }
   }
 
   Future<void> _goTo(int page) async {
@@ -180,6 +247,7 @@ class _FirstRunTourState extends State<FirstRunTour>
         _page = page;
         _from = _to = null;
       });
+      _announce(page);
       return;
     }
     _moving = true;
@@ -200,6 +268,7 @@ class _FirstRunTourState extends State<FirstRunTour>
       // Not on screen (a switched-off tab): skip it.
       return _goTo(page + 1);
     }
+    _announce(page);
     setState(() {
       _page = page;
       _from = _to == null
@@ -284,7 +353,7 @@ class _FirstRunTourState extends State<FirstRunTour>
           ),
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 6, 8, 0),
+              padding: const EdgeInsets.fromLTRB(64, 6, 8, 0),
               child: Row(
                 children: [
                   Text(
@@ -336,14 +405,33 @@ class _FirstRunTourState extends State<FirstRunTour>
                     ),
             ),
           ),
+        if (AppScope.of(context).tourAudio.supported)
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 0, 0),
+              child: _SpeakerButton(
+                on: AppScope.of(context).tourSound.sound != TourSound.off,
+                onTap: _toggleSound,
+              ),
+            ),
+          ),
       ],
     );
   }
 
-  String _hello() {
+  String? get _firstName {
     final name = AppScope.read(context).user?.name.trim().split(' ').first;
-    final hey = name == null || name.isEmpty ? 'hey there!' : 'hey $name!';
-    return '$hey\nwant a quick tour?';
+    return name == null || name.isEmpty ? null : name;
+  }
+
+  String _hello() {
+    final name = _firstName;
+    return '${name == null ? 'hey there!' : 'hey $name!'}\nwant a quick tour?';
+  }
+
+  String _greetingName() {
+    final name = _firstName;
+    return name == null ? 'Hey there!' : 'Hey $name!';
   }
 }
 
@@ -598,4 +686,32 @@ class _ScribblePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ScribblePainter old) => old.t != t;
+}
+
+class _SpeakerButton extends StatelessWidget {
+  const _SpeakerButton({required this.on, required this.onTap});
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onTap,
+      semanticLabel: on ? 'Mute the tour' : 'Turn tour sound on',
+      child: Container(
+        margin: const EdgeInsets.all(6),
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Icon(
+          on ? PhIcons.speakerHigh : PhIcons.speakerSlash,
+          size: 20,
+          color: on ? AppColors.text : AppColors.muted,
+        ),
+      ),
+    );
+  }
 }

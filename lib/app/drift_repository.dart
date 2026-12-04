@@ -27,6 +27,7 @@ class DriftBudgetRepository implements BudgetRepository {
   static const _weekRecapSeenKey = 'week_recap_seen';
   static const _savingsAskedKey = 'savings_asked';
   static const _tourKey = 'tour';
+  static const _tourSoundKey = 'tour_sound';
   static const _sessionId = 1;
 
   Future<void> close() => _db.close();
@@ -70,6 +71,7 @@ class DriftBudgetRepository implements BudgetRepository {
     final setUpAt = await _getMeta(_setUpAtKey);
     final appLock = await _getMeta(_appLockKey);
     final reminders = await _getMeta(_remindersKey);
+    final tourSound = await _getMeta(_tourSoundKey);
     final savingsAsked = await _getMeta(_savingsAskedKey);
     final past = await _pastTerms();
     final jars = await _openJars();
@@ -143,6 +145,7 @@ class DriftBudgetRepository implements BudgetRepository {
       needsSetup: setUpAt == null,
       appLock: appLock == 'on',
       reminders: ReminderSettings.decode(reminders),
+      tourSound: TourSoundSettings.decode(tourSound),
     );
   }
 
@@ -370,6 +373,10 @@ class DriftBudgetRepository implements BudgetRepository {
   @override
   Future<void> setReminders(ReminderSettings settings) =>
       _setMeta(_remindersKey, settings.encode());
+
+  @override
+  Future<void> setTourSound(TourSoundSettings settings) =>
+      _setMeta(_tourSoundKey, settings.encode());
 
   // ----------------------------------------------------------------- writes
 
@@ -691,7 +698,12 @@ class DriftBudgetRepository implements BudgetRepository {
   }
 
   /// Meta keys that stay on this device instead of syncing.
-  static const _deviceOnlyMeta = {_appLockKey, _remindersKey, _tourKey};
+  static const _deviceOnlyMeta = {
+    _appLockKey,
+    _remindersKey,
+    _tourKey,
+    _tourSoundKey,
+  };
 
   /// Synced tables, parents before the children that reference them.
   List<TableInfo<Table, Object?>> get _syncedTables => [

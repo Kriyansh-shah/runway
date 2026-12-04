@@ -21,6 +21,7 @@ import '../widgets/pet_card.dart';
 import '../widgets/ph_icons.dart';
 import '../widgets/pressable.dart';
 import '../widgets/transitions.dart';
+import 'tour_settings.dart';
 import 'welcome_screen.dart';
 import 'history_screen.dart';
 import 'money_actions.dart';
@@ -177,6 +178,8 @@ class SettingsScreen extends StatelessWidget {
                     const SectionHeader('Account'),
                     const _AccountCard(),
                   ],
+                  const SectionHeader('Tour'),
+                  const TourSettingsCard(),
                   const SectionHeader('Security'),
                   const _AppLockCard(),
                   if (state.reminderScheduler.supported) ...[
@@ -284,15 +287,6 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     child: Column(
                       children: [
-                        _LinkRow(
-                          icon: PhIcons.sparkle,
-                          label: 'Show the tour again',
-                          onTap: () {
-                            state.tourRequested.value = true;
-                            Navigator.of(context).popUntil((r) => r.isFirst);
-                          },
-                        ),
-                        Divider(height: 1, color: AppColors.hairline),
                         _LinkRow(
                           icon: PhIcons.lock,
                           label: 'Privacy policy',
