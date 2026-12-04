@@ -3,6 +3,7 @@
 /// owner read or write it, and it's ciphertext either way.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -12,6 +13,10 @@ import 'budget_sync.dart';
 
 class SupabaseBudgetBackups implements BudgetBackupStore {
   const SupabaseBudgetBackups();
+
+  /// A request that takes longer counts as no connection, so one hung
+  /// call can't hold up sync (or signing out) forever.
+  static const requestTimeout = Duration(seconds: 20);
 
   SupabaseClient get _client => Supabase.instance.client;
 
@@ -33,7 +38,8 @@ class SupabaseBudgetBackups implements BudgetBackupStore {
         .from('budget_backups')
         .select('version, updated_at, salt')
         .eq('user_id', _me)
-        .maybeSingle();
+        .maybeSingle()
+        .timeout(requestTimeout);
     return row == null ? null : _info(row);
   }
 
@@ -43,7 +49,8 @@ class SupabaseBudgetBackups implements BudgetBackupStore {
         .from('budget_backups')
         .select()
         .eq('user_id', _me)
-        .maybeSingle();
+        .maybeSingle()
+        .timeout(requestTimeout);
     if (row == null) return null;
     return (
       EncryptedBudget(
@@ -74,7 +81,8 @@ class SupabaseBudgetBackups implements BudgetBackupStore {
             .from('budget_backups')
             .insert({...fields, 'user_id': me, 'version': 1})
             .select('version, updated_at, salt')
-            .single();
+            .single()
+            .timeout(requestTimeout);
         return _info(row);
       } on PostgrestException catch (e) {
         // Another device created it first.
@@ -88,13 +96,17 @@ class SupabaseBudgetBackups implements BudgetBackupStore {
         .update({...fields, 'version': expectedVersion + 1})
         .eq('user_id', me)
         .eq('version', expectedVersion)
-        .select('version, updated_at, salt');
+        .select('version, updated_at, salt')
+        .timeout(requestTimeout);
     return rows.isEmpty ? null : _info(rows.single);
   }
 
   @override
-  Future<void> delete() =>
-      _client.from('budget_backups').delete().eq('user_id', _me);
+  Future<void> delete() => _client
+      .from('budget_backups')
+      .delete()
+      .eq('user_id', _me)
+      .timeout(requestTimeout);
 }
 
 /// This device's sync key and progress, in the Keychain / Keystore (the
@@ -108,13 +120,18 @@ class SecureSyncStore implements LocalSyncStore {
   );
   static const _key = 'budget_sync';
 
+  /// Throws [CorruptSyncStateException] when what's stored can't be read.
   @override
   Future<LocalSyncState?> read() async {
     final raw = await _storage.read(key: _key);
     if (raw == null) return null;
-    return LocalSyncState.fromJson(
-      (jsonDecode(raw) as Map).cast<String, Object?>(),
-    );
+    try {
+      return LocalSyncState.fromJson(
+        (jsonDecode(raw) as Map).cast<String, Object?>(),
+      );
+    } on Object catch (e) {
+      throw CorruptSyncStateException(e);
+    }
   }
 
   @override

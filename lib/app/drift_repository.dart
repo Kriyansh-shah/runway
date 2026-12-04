@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:drift/drift.dart';
 
 import 'auth.dart';
@@ -27,6 +29,7 @@ class DriftBudgetRepository implements BudgetRepository {
   static const _weekRecapSeenKey = 'week_recap_seen';
   static const _savingsAskedKey = 'savings_asked';
   static const _tourKey = 'tour';
+  static const _syncInstanceKey = 'sync_instance';
   static const _sessionId = 1;
 
   Future<void> close() => _db.close();
@@ -691,7 +694,29 @@ class DriftBudgetRepository implements BudgetRepository {
   }
 
   /// Meta keys that stay on this device instead of syncing.
-  static const _deviceOnlyMeta = {_appLockKey, _remindersKey, _tourKey};
+  static const _deviceOnlyMeta = {
+    _appLockKey,
+    _remindersKey,
+    _tourKey,
+    _syncInstanceKey,
+  };
+
+  @override
+  Future<String> syncInstanceId() async {
+    final random = math.Random.secure();
+    final made = [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+    // Kept if one is already there, so two callers at once agree.
+    await _db
+        .into(_db.meta)
+        .insert(
+          MetaCompanion.insert(key: _syncInstanceKey, value: made),
+          mode: InsertMode.insertOrIgnore,
+        );
+    return (await _getMeta(_syncInstanceKey))!;
+  }
 
   /// Synced tables, parents before the children that reference them.
   List<TableInfo<Table, Object?>> get _syncedTables => [

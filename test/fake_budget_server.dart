@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:runway/app/budget_sync.dart';
 
 /// One account's row on the server, shared by every device in a test.
@@ -7,19 +9,23 @@ class FakeServer implements BudgetBackupStore {
   DateTime Function() clock = DateTime.now;
   bool offline = false;
 
-  void _check() {
+  /// While set, every request waits for it: a network call that hangs.
+  Completer<void>? stall;
+
+  Future<void> _check() async {
+    await stall?.future;
     if (offline) throw Exception('offline');
   }
 
   @override
   Future<RemoteBudgetInfo?> info() async {
-    _check();
+    await _check();
     return row;
   }
 
   @override
   Future<(EncryptedBudget, RemoteBudgetInfo)?> download() async {
-    _check();
+    await _check();
     return row == null ? null : (budget!, row!);
   }
 
@@ -28,7 +34,7 @@ class FakeServer implements BudgetBackupStore {
     EncryptedBudget budget, {
     required int? expectedVersion,
   }) async {
-    _check();
+    await _check();
     if (row?.version != expectedVersion) return null;
     this.budget = budget;
     return row = RemoteBudgetInfo(
@@ -40,7 +46,7 @@ class FakeServer implements BudgetBackupStore {
 
   @override
   Future<void> delete() async {
-    _check();
+    await _check();
     budget = null;
     row = null;
   }

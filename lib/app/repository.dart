@@ -148,6 +148,12 @@ abstract interface class BudgetRepository {
   /// [SnapshotTooNewException] for a snapshot from a newer app version.
   Future<void> importSnapshot(Map<String, Object?> snapshot);
 
+  /// A random ID for this device's database, made the first time it's
+  /// asked for and kept on this device only (never synced). Erasing
+  /// everything (or reinstalling) gives a new one, which tells budget sync
+  /// its saved progress belongs to a budget that's gone.
+  Future<String> syncInstanceId();
+
   /// IDs of expenses made from friends' splits (`sx-…`), deleted ones
   /// included, so a split you deleted from your budget isn't added again.
   Future<Set<String>> sharedExpenseIds();
@@ -318,7 +324,17 @@ class MockBudgetRepository implements BudgetRepository {
   Future<void> setTourProgress(TourProgress progress) async => _tour = progress;
 
   @override
-  Future<void> eraseEverything() async => _user = null;
+  Future<void> eraseEverything() async {
+    _user = null;
+    _instanceId = null;
+  }
+
+  String? _instanceId;
+  static int _instances = 0;
+
+  @override
+  Future<String> syncInstanceId() async =>
+      _instanceId ??= 'mock-${_instances++}';
 
   /// The last snapshot imported, so tests can export it again.
   Map<String, Object?> snapshot = const {'schema': 0, 'tables': {}};

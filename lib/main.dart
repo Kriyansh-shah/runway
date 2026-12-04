@@ -121,23 +121,34 @@ Future<void> main() async {
   // A fresh device that's signed in (the web after Google's redirect) asks
   // for the sync passphrase before setup, so it checks before showing
   // anything; otherwise sync catches up in the background.
+  //
+  // A monthly budget moves on once its month is over, also when the app
+  // comes back from the background in a new month. Only after sync has
+  // caught up: a phone that was away would otherwise start the month on
+  // its old copy, and that change, being the newest, would replace newer
+  // edits from other devices. (Offline, the check fails fast and the
+  // month starts anyway.)
+  Future<void> syncThenNewMonth() async {
+    await state.sync.check();
+    state.startNewMonthIfDue();
+  }
+
   if (state.account != null && state.needsSetup) {
     await state.sync.check().timeout(
       const Duration(seconds: 6),
       onTimeout: () {},
     );
+    state.startNewMonthIfDue();
+    unawaited(state.checkForRecap());
   } else {
-    unawaited(state.sync.check());
+    // Offers a recap for a month that just ended (or one never shown),
+    // once the month has moved on.
+    unawaited(syncThenNewMonth().then((_) => state.checkForRecap()));
   }
   // Loaded early so Split a bill can offer your squad from any tab.
   if (Features.socialTab && state.account != null) {
     unawaited(state.refreshSquad());
   }
-  // A monthly budget moves on once its month is over, also when the app
-  // comes back from the background in a new month.
-  state.startNewMonthIfDue();
-  // Offers a recap for a month that just ended (or one never shown).
-  unawaited(state.checkForRecap());
   unawaited(state.checkForWeekRecap());
   ready = state;
   if (launchTap case final tap?) state.reminderTapped(tap);
@@ -167,8 +178,7 @@ Future<void> main() async {
   }
   AppLifecycleListener(
     onResume: () {
-      state.startNewMonthIfDue();
-      unawaited(state.sync.check());
+      unawaited(syncThenNewMonth());
       unawaited(state.checkForWeekRecap());
       state.refreshReminders();
       unawaited(takeSiriLogs());
