@@ -75,7 +75,17 @@ enum VoiceLog {
     }
   }
 
-  /// The app's latest numbers, or nil if it hasn't left any yet.
+  /// The app lock is on: the app left no numbers, only {"locked": true}.
+  static var locked: Bool {
+    guard let json = UserDefaults.standard.string(forKey: budgetKey),
+          let data = json.data(using: .utf8),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return false }
+    return object["locked"] as? Bool ?? false
+  }
+
+  /// The app's latest numbers, or nil if it hasn't left any yet (or it's
+  /// locked).
   static var savedBudget: Budget? {
     guard let json = UserDefaults.standard.string(forKey: budgetKey),
           let data = json.data(using: .utf8)
@@ -503,6 +513,15 @@ struct LoggedCard: View {
 private let openRunwayFirst =
   "Open Runway once so I can see your budget, then ask me again."
 
+/// Why there's no answer with numbers: the app lock is on, the app hasn't
+/// shared its numbers yet, or the semester or month is over.
+@MainActor
+private func noAnswer() -> String {
+  if VoiceLog.locked { return "Open Runway to see that." }
+  guard let budget = VoiceLog.savedBudget else { return openRunwayFirst }
+  return "Your \(budget.period) has ended. Open Runway to start the next one."
+}
+
 @available(iOS 17.0, *)
 struct SpendTodayIntent: AppIntent {
   static var title: LocalizedStringResource = "How much can I spend today?"
@@ -513,7 +532,7 @@ struct SpendTodayIntent: AppIntent {
   @MainActor
   func perform() async throws -> some IntentResult & ProvidesDialog {
     guard let today = VoiceLog.savedBudget?.now() else {
-      return .result(dialog: IntentDialog(stringLiteral: openRunwayFirst))
+      return .result(dialog: IntentDialog(stringLiteral: noAnswer()))
     }
     var line: String
     if today.left <= 0 {
@@ -538,7 +557,7 @@ struct SpentThisWeekIntent: AppIntent {
   @MainActor
   func perform() async throws -> some IntentResult & ProvidesDialog {
     guard let budget = VoiceLog.savedBudget, let today = budget.now() else {
-      return .result(dialog: IntentDialog(stringLiteral: openRunwayFirst))
+      return .result(dialog: IntentDialog(stringLiteral: noAnswer()))
     }
     guard today.week >= 0.005 else {
       return .result(dialog: "Nothing in the last 7 days. Nice.")
@@ -562,7 +581,7 @@ struct BudgetCheckIntent: AppIntent {
   @MainActor
   func perform() async throws -> some IntentResult & ProvidesDialog {
     guard let budget = VoiceLog.savedBudget, let today = budget.now() else {
-      return .result(dialog: IntentDialog(stringLiteral: openRunwayFirst))
+      return .result(dialog: IntentDialog(stringLiteral: noAnswer()))
     }
     let days = today.daysLeft == 1 ? "1 day" : "\(today.daysLeft) days"
     guard today.left > 0 else {
