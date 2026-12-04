@@ -6,6 +6,7 @@
 /// without a server.
 library;
 
+import 'features.dart';
 import 'split_math.dart';
 
 class SquadMember {
@@ -86,9 +87,13 @@ class SocialData {
   final List<SharedExpense> expenses;
   final List<Settlement> settlements;
 
-  /// People who are friends now (not just old split partners).
-  Iterable<Person> get friends =>
-      people.values.where((p) => p.direct || p.squadIds.isNotEmpty);
+  /// People who are friends now (not just old split partners). With squads
+  /// off, only friends added with a code: the server won't take a split
+  /// with a squadmate unless it's in their squad. Money with anyone else
+  /// still counts in [balancesByScope] and the activity history.
+  Iterable<Person> get friends => people.values.where(
+    (p) => p.direct || (Features.squad && p.squadIds.isNotEmpty),
+  );
 
   SocialData copyWith({List<Squad>? squads}) => SocialData(
     me: me,

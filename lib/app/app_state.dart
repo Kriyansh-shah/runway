@@ -920,6 +920,20 @@ class AppState extends ChangeNotifier {
   Future<void> _reload() async =>
       _setSocial(await squadService.sync(_squadStats));
 
+  /// [_reload] after a change the server already saved. If only the
+  /// refresh fails, the change still counts as made (trying it again would
+  /// make it twice), so the problem shows in [squadError] instead.
+  Future<void> _reloadAfterSaved() async {
+    try {
+      await _reload();
+    } on SquadException catch (e) {
+      _squadError = e.message;
+    } on Object catch (error, stack) {
+      _report(error, stack, 'while refreshing friends after a change');
+      _squadError = 'Saved. Couldn\'t refresh the list just now.';
+    }
+  }
+
   void _setSocial(SocialData? social) {
     _social = social;
     _byScope = social == null
@@ -935,8 +949,19 @@ class AppState extends ChangeNotifier {
                 for (final s in social.squads) s.id,
             },
           );
-    if (social != null) unawaited(_bringInSplits(social));
+    if (social != null) {
+      // One at a time: two refreshes close together mustn't both add the
+      // same split before either is saved.
+      final next = _splitsBroughtIn
+          .catchError((Object _) {})
+          .then((_) => _bringInSplits(social));
+      _splitsBroughtIn = next;
+      unawaited(next);
+    }
   }
+
+  /// The latest [_bringInSplits]; the next one waits for it.
+  Future<void> _splitsBroughtIn = Future.value();
 
   /// Your part of each split from a friend becomes an expense in your
   /// budget (once: `sx-<split id>`), and leaves again if the split is
@@ -958,6 +983,8 @@ class AppState extends ChangeNotifier {
       final date = e.createdAt.toLocal();
       if (mine <= 0 ||
           known.contains(id) ||
+          // Added on screen but maybe not saved yet (a split you just made).
+          _expenses.any((x) => x.id == id) ||
           date.isBefore(_term.start) ||
           dateOnly(date).isAfter(_term.end)) {
         continue;
@@ -985,7 +1012,7 @@ class AppState extends ChangeNotifier {
   /// Starts a squad and shows it. Throws [SquadException] when it fails.
   Future<void> createSquad(String name) => _squadCall(() async {
     _selectedSquadId = await squadService.create(name, _squadStats);
-    await _reload();
+    await _reloadAfterSaved();
   }, rethrowErrors: true);
 
   /// Joins with an invite code; false when the code doesn't work. Throws
@@ -1132,7 +1159,7 @@ class AppState extends ChangeNotifier {
         _changed();
         _persist(() => _repo.addExpense(expense));
       }
-      await _reload();
+      await _reloadAfterSaved();
     }, rethrowErrors: true);
   }
 
@@ -1176,7 +1203,7 @@ class AppState extends ChangeNotifier {
     if (items.isEmpty) return;
     await _squadCall(() async {
       await squadService.recordSettlements(items);
-      await _reload();
+      await _reloadAfterSaved();
     }, rethrowErrors: true);
   }
 
@@ -1195,10 +1222,11 @@ class AppState extends ChangeNotifier {
     if (myShare != 0) _checkAmount(myShare);
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final added = [
-      for (final e in owed.entries)
+      // The position keeps "Sam" and "sam" apart.
+      for (final (i, e) in owed.entries.indexed)
         if (e.value > 0)
           BillSplit(
-            id: 's$stamp-${e.key.toLowerCase()}',
+            id: 's$stamp-$i-${e.key.toLowerCase()}',
             person: e.key,
             amount: e.value,
             note: description,
@@ -1730,6 +1758,8 @@ class AppState extends ChangeNotifier {
   /// Deletes everything on this device and signs out. Unlike other writes
   /// this waits for the database, so nothing is left behind if it fails.
   Future<void> eraseEverything() async {
+    // A save still in line would otherwise land after the erase.
+    await _lastWrite;
     await _repo.eraseEverything();
     if (accounts.current != null) {
       try {
@@ -1739,10 +1769,18 @@ class AppState extends ChangeNotifier {
       }
     }
     await sync.forget();
-    _apply(await _repo.load());
+    final fresh = await _repo.load();
+    _apply(fresh);
     _user = null;
     _setSocial(null);
     _squadError = null;
+    // Nothing from before may show again: recaps, reminder settings.
+    _weekRecap = null;
+    _recapOffered = null;
+    pendingRecap.value = null;
+    _reminders = fresh.reminders;
+    _billRemindersOffered = false;
+    offerBillReminders.value = false;
     _changed();
   }
 

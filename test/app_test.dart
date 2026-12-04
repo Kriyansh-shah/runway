@@ -2857,6 +2857,296 @@ void main() {
       expect(ringPulse.value, pulses + 1);
     });
   });
+
+  group('splits and friends stay right', () {
+    late _FakeAccounts accounts;
+    late _FakeSquad squads;
+    setUp(() {
+      accounts = _FakeAccounts()..current = _FakeAccounts().result;
+      squads = _FakeSquad();
+    });
+
+    AppState stateWith([BudgetRepository? repo]) {
+      final state = AppState(
+        repository: repo ?? MockBudgetRepository(now: now),
+        data: MockBudgetRepository.seed(now),
+        accounts: accounts,
+        squadService: squads,
+        user: const UserProfile(name: 'Alex'),
+        clock: () => now,
+      );
+      addTearDown(state.dispose);
+      return state;
+    }
+
+    const sam = Person(id: 'u4', name: 'Sam', emoji: '🐙');
+
+    test('a split saved before the refresh failed isn\'t an error', () async {
+      squads.direct['u4'] = sam;
+      final syncs = _FailingSyncAfterAdd(squads);
+      final flaky = AppState(
+        repository: MockBudgetRepository(now: now),
+        data: MockBudgetRepository.seed(now),
+        accounts: accounts,
+        squadService: syncs,
+        user: const UserProfile(name: 'Alex'),
+        clock: () => now,
+      );
+      addTearDown(flaky.dispose);
+      await flaky.refreshSquad();
+      final before = flaky.allExpenses.length;
+
+      // Doesn't throw, so the sheet closes as saved and isn't retried.
+      await flaky.splitWithFriends(
+        description: 'Groceries',
+        totalCents: 3000,
+        paidBy: _FakeSquad.me,
+        kind: SplitKind.equal,
+        shares: {_FakeSquad.me: 1500, 'u4': 1500},
+        category: ExpenseCategory.groceries,
+        isNeed: true,
+      );
+      expect(squads.expenses, hasLength(1));
+      expect(flaky.allExpenses.length, before + 1);
+      expect(flaky.squadError, isNotNull);
+
+      syncs.failing = false;
+      await flaky.refreshSquad();
+      expect(flaky.friendBalances['u4'], 1500);
+      syncs.failing = true;
+      await flaky.settleUpWith('u4', amountCents: 1500);
+      expect(squads.settlements, hasLength(1));
+      expect(flaky.squadError, isNotNull);
+    });
+
+    test('refreshes close together add a friend\'s split once', () async {
+      squads.direct['u4'] = sam;
+      squads.expenses.add(
+        SharedExpense(
+          id: 'x9',
+          createdBy: 'u4',
+          paidBy: 'u4',
+          description: 'Pizza',
+          category: 'other',
+          kind: SplitKind.equal,
+          totalCents: 2000,
+          shares: const {'u4': 1000, _FakeSquad.me: 1000},
+          createdAt: DateTime(2026, 10, 2, 12),
+        ),
+      );
+      final repo = _SlowSharedIds(now);
+      final state = stateWith(repo);
+      final before = state.allExpenses.length;
+      final problems = <SaveProblem>[];
+      state.problems.listen(problems.add);
+
+      await Future.wait([state.refreshSquad(), state.refreshSquad()]);
+      await pumpEventQueue(times: 50);
+      final mine = state.allExpenses.where((e) => e.id == 'sx-x9');
+      expect(mine, hasLength(1));
+      expect(state.allExpenses.length, before + 1);
+      expect(repo.added, ['sx-x9']);
+      expect(problems, isEmpty);
+    });
+
+    test('with squads off, only friends added with a code are friends', () {
+      final social = SocialData(
+        me: _FakeSquad.me,
+        people: {
+          'u2': const Person(
+            id: 'u2',
+            name: 'Priya',
+            emoji: '🐼',
+            squadIds: {'s1'},
+          ),
+          'u4': const Person(id: 'u4', name: 'Sam', emoji: '🐙', direct: true),
+        },
+      );
+      expect(social.friends.map((p) => p.name), ['Priya', 'Sam']);
+      Features.squad = false;
+      addTearDown(() => Features.squad = true);
+      expect(social.friends.map((p) => p.name), ['Sam']);
+    });
+
+    test('with squads off, money with a squadmate still counts', () async {
+      Features.squad = false;
+      addTearDown(() => Features.squad = true);
+      squads.squad = _FakeSquad.roomies;
+      final priya = _FakeSquad.roomies.members.firstWhere((m) => !m.isMe);
+      squads.expenses.add(
+        SharedExpense(
+          id: 'x8',
+          squadId: 's1',
+          createdBy: priya.userId,
+          paidBy: priya.userId,
+          description: 'Rent top-up',
+          category: 'other',
+          kind: SplitKind.equal,
+          totalCents: 4000,
+          shares: {priya.userId: 2000, _FakeSquad.me: 2000},
+          createdAt: DateTime(2026, 10, 2, 12),
+        ),
+      );
+      final state = stateWith();
+      await state.refreshSquad();
+      expect(
+        state.friendPeople.map((p) => p.id),
+        isNot(contains(priya.userId)),
+      );
+      expect(state.friendBalances[priya.userId], -2000);
+    });
+
+    test('IOUs for "Sam" and "sam" in one split both save', () async {
+      final repo = _RecordingSplits(now);
+      final state = stateWith(repo);
+      final problems = <SaveProblem>[];
+      state.problems.listen(problems.add);
+      state.addLocalIous(
+        description: 'Tacos',
+        owed: {'Sam': 6, 'sam': 4},
+        myShare: 5,
+      );
+      await pumpEventQueue(times: 50);
+      final ids = repo.saved.map((s) => s.id).toList();
+      expect(ids, hasLength(2));
+      expect(ids.toSet(), hasLength(2));
+      expect(problems, isEmpty);
+    });
+
+    test('setup leaves the demo\'s sample people behind', () {
+      final state = AppState(
+        repository: MockBudgetRepository(now: now),
+        data: MockBudgetRepository.seed(now),
+        clock: () => now,
+      );
+      addTearDown(state.dispose);
+      expect(state.friends, isNotEmpty);
+      state.startTerm(
+        Term(
+          name: 'Spring',
+          start: DateTime(2026, 10, 1),
+          end: DateTime(2026, 12, 20),
+          startingBalance: 2000,
+        ),
+        const [],
+      );
+      expect(state.friends, isEmpty);
+      expect(state.splits, isEmpty);
+    });
+
+    test('erasing waits for saves and forgets recaps', () async {
+      final repo = _SlowEraseRepository(now);
+      final state = AppState(
+        repository: repo,
+        data: MockBudgetRepository.seed(now),
+        clock: () => now,
+      );
+      addTearDown(state.dispose);
+      state.addExpense(
+        amount: 4,
+        category: ExpenseCategory.coffee,
+        isNeed: false,
+      );
+      await state.eraseEverything();
+      expect(repo.events, ['save', 'erase']);
+      expect(state.weekRecap, isNull);
+      expect(state.pendingRecap.value, isNull);
+    });
+  });
+}
+
+/// Saves splits to a real-looking repository, failing duplicate IDs the way
+/// the database's primary key does.
+class _RecordingSplits extends MockBudgetRepository {
+  _RecordingSplits(DateTime now) : super(now: now);
+  final saved = <BillSplit>[];
+
+  @override
+  Future<void> splitBill(List<BillSplit> splits, Expense? myShare) async {
+    final ids = {for (final s in saved) s.id};
+    for (final s in splits) {
+      if (!ids.add(s.id)) throw StateError('UNIQUE constraint failed');
+    }
+    saved.addAll(splits);
+  }
+}
+
+/// Looking up shared expenses takes a while, like a database does.
+class _SlowSharedIds extends MockBudgetRepository {
+  _SlowSharedIds(DateTime now) : super(now: now);
+  final added = <String>[];
+
+  @override
+  Future<Set<String>> sharedExpenseIds() async {
+    await pumpEventQueue(times: 5);
+    return {...added};
+  }
+
+  @override
+  Future<void> addExpense(Expense expense) async {
+    await pumpEventQueue(times: 5);
+    if (added.contains(expense.id)) throw StateError('duplicate');
+    if (expense.id.startsWith('sx-')) added.add(expense.id);
+  }
+}
+
+/// A save that's slow, then an erase: the save must land first.
+class _SlowEraseRepository extends MockBudgetRepository {
+  _SlowEraseRepository(DateTime now) : super(now: now);
+  final events = <String>[];
+
+  @override
+  Future<void> addExpense(Expense expense) async {
+    await pumpEventQueue(times: 10);
+    events.add('save');
+  }
+
+  @override
+  Future<void> eraseEverything() async => events.add('erase');
+}
+
+/// The server saves changes, but refreshing fails while [failing].
+class _FailingSyncAfterAdd implements SquadService {
+  _FailingSyncAfterAdd(this.inner);
+  final _FakeSquad inner;
+  bool failing = false;
+
+  @override
+  Future<SocialData?> sync(SquadStats stats) async {
+    if (failing) throw const SquadException('No connection.');
+    return inner.sync(stats);
+  }
+
+  @override
+  Future<String> addSharedExpense({
+    required String? squadId,
+    required String description,
+    required String category,
+    required int totalCents,
+    required String paidBy,
+    required SplitKind kind,
+    required Map<String, int> shares,
+  }) async {
+    final id = await inner.addSharedExpense(
+      squadId: squadId,
+      description: description,
+      category: category,
+      totalCents: totalCents,
+      paidBy: paidBy,
+      kind: kind,
+      shares: shares,
+    );
+    failing = true;
+    return id;
+  }
+
+  @override
+  Future<void> recordSettlements(List<SettlementItem> items) =>
+      inner.recordSettlements(items);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError(invocation.memberName.toString());
 }
 
 /// Nothing ever saves.
