@@ -2291,10 +2291,15 @@ void main() {
       repo = MockBudgetRepository(now: now);
     });
 
-    AppState stateWith({bool fresh = false}) {
+    AppState stateWith({
+      bool fresh = false,
+      BudgetRepository? repository,
+      LocalSyncStore? keychain,
+    }) {
       final demo = MockBudgetRepository.seed(now);
       return AppState(
-        repository: repo,
+        repository: repository ?? repo,
+        syncStore: keychain,
         data: fresh
             ? BudgetData(
                 term: demo.term,
@@ -2328,7 +2333,7 @@ void main() {
         store: server,
         local: MemorySyncStore(),
         exportBudget: () async => {'schema': 6, 'from': 'phone'},
-        importBudget: (_) async {},
+        importBudget: (_, _) async => true,
         userId: () => 'u1',
         cipher: cipher,
       );
@@ -2410,6 +2415,60 @@ void main() {
       await tester.tap(find.text('Start fresh on this device instead'));
       await settle(tester);
       expect(find.text('Set up your semester'), findsOneWidget);
+    });
+
+    testWidgets('a reinstall offers to restore, never overwrites', (
+      tester,
+    ) async {
+      // The Keychain outlives the app; the database doesn't.
+      final keychain = MemorySyncStore();
+      final before = stateWith(keychain: keychain);
+      await before.sync.turnOn('correct horse');
+      final version = server.row!.version;
+
+      final state = stateWith(
+        fresh: true,
+        repository: MockBudgetRepository(now: now),
+        keychain: keychain,
+      );
+      await state.sync.check();
+      expect(state.sync.status, SyncStatus.needsPassphrase);
+      expect(keychain.state, isNull);
+      expect(server.row!.version, version);
+
+      await boot(tester, state);
+      expect(find.text('Welcome back 👋'), findsOneWidget);
+    });
+
+    test('signing out uploads a change still waiting first', () async {
+      final state = stateWith();
+      await state.sync.turnOn('correct horse');
+      final version = server.row!.version;
+      state.addExpense(
+        amount: 4,
+        category: ExpenseCategory.coffee,
+        isNeed: false,
+      );
+      await pumpEventQueue();
+
+      await state.signOutAccount();
+      expect(server.row!.version, version + 1);
+      expect(state.sync.status, SyncStatus.off);
+    });
+
+    test('erasing everything doesn\'t wait for a sync that hangs', () async {
+      final state = stateWith();
+      await state.sync.turnOn('correct horse');
+      server.stall = Completer<void>();
+      unawaited(state.sync.check());
+      await pumpEventQueue();
+
+      await state.eraseEverything();
+      expect(state.sync.status, SyncStatus.off);
+      server.stall!.complete();
+      server.stall = null;
+      await pumpEventQueue();
+      expect(state.sync.status, SyncStatus.off);
     });
 
     test('signing out forgets the key on this device', () async {

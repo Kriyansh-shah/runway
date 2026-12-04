@@ -225,17 +225,27 @@ class SupabaseSquad implements SquadService {
     final friendships = await _client
         .from('friendships')
         .select('user_a, user_b');
-    final expenseRows = await _client
+    // Every split that counts toward balances, and separately the ones
+    // deleted lately (so their expenses leave budgets): mixed together,
+    // old deletions used to push live splits past the limit.
+    final activeRows = await _client
         .from('shared_expenses')
         .select('*, expense_shares(user_id, share_cents)')
+        .isFilter('deleted_at', null)
         .order('created_at', ascending: false)
-        .limit(500);
+        .limit(maxActiveSplits);
+    final deletedRows = await _client
+        .from('shared_expenses')
+        .select('*, expense_shares(user_id, share_cents)')
+        .not('deleted_at', 'is', null)
+        .order('deleted_at', ascending: false)
+        .limit(maxDeletedSplits);
     final settlementRows = await _client
         .from('settlements')
         .select()
         .isFilter('deleted_at', null)
         .order('created_at', ascending: false)
-        .limit(500);
+        .limit(maxSettlements);
 
     final squads = <Squad>[];
     for (final r in mine) {
@@ -243,7 +253,7 @@ class SupabaseSquad implements SquadService {
         for (final m in memberRows)
           if (m['squad_id'] == r['squad_id'] &&
               m['profiles'] is Map<String, dynamic>)
-            _member(m, me),
+            member(m, me),
       ];
       final createdBy = (r['squads'] as Map?)?['created_by'] as String?;
       squads.add(
@@ -263,7 +273,10 @@ class SupabaseSquad implements SquadService {
       for (final f in friendships)
         f['user_a'] == me ? f['user_b'] as String : f['user_a'] as String,
     };
-    final expenses = [for (final r in expenseRows) _expense(r)];
+    final expenses = mergeSplits(
+      [for (final r in activeRows) _expense(r)],
+      [for (final r in deletedRows) _expense(r)],
+    );
     final settlements = [for (final r in settlementRows) _settlement(r)];
     final mentioned = <String>{
       ...direct,
@@ -284,8 +297,8 @@ class SupabaseSquad implements SquadService {
           .inFilter('id', missing);
       for (final r in rows) {
         names[r['id'] as String] = (
-          r['first_name'] as String,
-          r['emoji'] as String,
+          _nameOf(r['first_name']),
+          _emojiOf(r['emoji']),
         );
       }
     }
@@ -313,19 +326,48 @@ class SupabaseSquad implements SquadService {
     );
   }
 
-  static SquadMember _member(Map<String, dynamic> row, String me) {
+  /// How many live splits, recently deleted splits and settle-ups are
+  /// loaded.
+  static const maxActiveSplits = 2000;
+  static const maxDeletedSplits = 200;
+  static const maxSettlements = 2000;
+
+  /// Live and deleted splits as one list, newest first.
+  @visibleForTesting
+  static List<SharedExpense> mergeSplits(
+    List<SharedExpense> active,
+    List<SharedExpense> deleted,
+  ) =>
+      [...active, ...deleted]
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  /// A squadmate from their row. Profiles are written by each person's
+  /// app, so an odd one (an old version, a bad value) mustn't stop Squad
+  /// loading for everyone: whatever doesn't fit gets a stand-in.
+  @visibleForTesting
+  static SquadMember member(Map<String, dynamic> row, String me) {
     final p = row['profiles'] as Map<String, dynamic>;
+    final days = p['no_delivery_days'];
     return SquadMember(
       userId: row['user_id'] as String,
-      name: p['first_name'] as String,
-      emoji: p['emoji'] as String,
-      streak: p['streak'] as int,
+      name: _nameOf(p['first_name']),
+      emoji: _emojiOf(p['emoji']),
+      streak: p['streak'] is int ? p['streak'] as int : 0,
+      // A day that isn't true or false counts as not delivery-free, so
+      // the rest stay on their days.
       noDeliveryDays: [
-        for (final d in p['no_delivery_days'] as List) d as bool,
+        if (days is List)
+          for (final d in days) d == true,
       ],
       isMe: row['user_id'] == me,
     );
   }
+
+  static String _nameOf(Object? name) =>
+      name is String && name.trim().isNotEmpty ? name : 'Someone';
+
+  static String _emojiOf(Object? emoji) =>
+      emoji is String && emoji.trim().isNotEmpty ? emoji : '🙂';
 
   static SharedExpense _expense(Map<String, dynamic> r) => SharedExpense(
     id: r['id'] as String,
@@ -354,11 +396,18 @@ class SupabaseSquad implements SquadService {
     createdAt: DateTime.parse(r['created_at'] as String),
   );
 
-  /// Turns server and network errors into something to show.
+  /// How long a request may take before it counts as no connection.
+  static const requestTimeout = Duration(seconds: 20);
+
+  /// Turns server and network errors into something to show. A request
+  /// that hangs past [timeout] counts as no connection.
   @visibleForTesting
-  static Future<T> guard<T>(Future<T> Function() run) async {
+  static Future<T> guard<T>(
+    Future<T> Function() run, {
+    Duration timeout = requestTimeout,
+  }) async {
     try {
-      return await run();
+      return await run().timeout(timeout);
     } on SquadException {
       rethrow;
     } on PostgrestException catch (e) {
@@ -389,9 +438,10 @@ class SupabaseSquad implements SquadService {
         _ => 'Something went wrong with Squad. Try again.',
       });
     } on Object catch (e) {
-      // Network errors, and replies that don't look as expected (a cast
-      // that fails is a TypeError, not an Exception): either way the
-      // person gets a message, not a button that silently does nothing.
+      // Network errors and timeouts, and replies that don't look as
+      // expected (a cast that fails is a TypeError, not an Exception):
+      // either way the person gets a message, not a button that silently
+      // does nothing.
       debugPrint('Squad request failed: $e');
       throw const SquadException(
         'Couldn\'t reach Squad. Check your connection and try again.',

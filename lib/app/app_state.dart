@@ -74,6 +74,8 @@ class AppState extends ChangeNotifier {
       },
       importBudget: _importBudget,
       userId: () => account?.id,
+      instanceId: _repo.syncInstanceId,
+      needsSetup: () => _needsSetup,
       cipher: budgetCipher,
     )..addListener(notifyListeners);
   }
@@ -81,12 +83,43 @@ class AppState extends ChangeNotifier {
   /// Encrypted budget sync across the person's signed-in devices.
   late final BudgetSyncController sync;
 
-  /// Replaces everything with a budget synced from another device.
-  Future<void> _importBudget(Map<String, Object?> snapshot) async {
-    await _lastWrite;
-    await _repo.importSnapshot(snapshot);
-    _apply(await _repo.load());
-    _changed();
+  /// Replaces everything with a budget synced from another device, unless
+  /// [stale] says this device changed meanwhile or a save is still waiting
+  /// (it was made on the budget as it is now); then nothing is replaced
+  /// and it returns false. It runs in line with saves, so none can land
+  /// halfway through.
+  Future<bool> _importBudget(
+    Map<String, Object?> snapshot,
+    bool Function() stale,
+  ) {
+    final done = Completer<bool>();
+    _lastWrite = _lastWrite.then((_) async {
+      try {
+        if (stale() || _pendingWrites > 0) return done.complete(false);
+        await _repo.importSnapshot(snapshot);
+        _apply(await _repo.load());
+        _changed();
+        if (_pendingWrites > 0) {
+          // Saves made during the import changed the old budget on screen;
+          // once they're stored, show what's really there.
+          _lastWrite = _lastWrite
+              .then((_) async {
+                if (_disposed) return;
+                _apply(await _repo.load());
+                _changed();
+              })
+              .catchError((Object error, StackTrace stack) {
+                _report(error, stack, 'while reloading after a sync');
+              });
+        }
+        done.complete(true);
+      } on SnapshotTooNewException {
+        done.completeError(SyncException.updateNeeded);
+      } on Object catch (error, stack) {
+        done.completeError(error, stack);
+      }
+    });
+    return done.future;
   }
 
   final BudgetRepository _repo;
@@ -1298,6 +1331,8 @@ class AppState extends ChangeNotifier {
 
   /// Unlinks the account on this phone. The budget stays.
   Future<void> signOutAccount() async {
+    // A change still waiting to upload would be lost with the sync key.
+    await sync.flush().timeout(const Duration(seconds: 25), onTimeout: () {});
     await accounts.signOut();
     _forgetAccount();
   }
@@ -1741,7 +1776,11 @@ class AppState extends ChangeNotifier {
   /// Deletes everything on this device and signs out. Unlike other writes
   /// this waits for the database, so nothing is left behind if it fails.
   Future<void> eraseEverything() async {
+    // First, so a sync still running can't bring the budget back.
+    await sync.forget();
     await _repo.eraseEverything();
+    // Expenses said to Siri and not yet brought in.
+    await const VoiceInbox().take();
     if (accounts.current != null) {
       try {
         await accounts.signOut();
@@ -1749,7 +1788,6 @@ class AppState extends ChangeNotifier {
         debugPrint('Sign-out while erasing failed: $error');
       }
     }
-    await sync.forget();
     _apply(await _repo.load());
     _user = null;
     _setSocial(null);
