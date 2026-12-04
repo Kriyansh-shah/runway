@@ -28,7 +28,6 @@ Future<void> settle(
 /// Records what the tour asked to play.
 class _Audio implements TourAudio {
   final cues = <TourCue>[];
-  final said = <String>[];
   int stops = 0;
 
   @override
@@ -36,15 +35,6 @@ class _Audio implements TourAudio {
 
   @override
   Future<void> cue(TourCue cue) async => cues.add(cue);
-
-  @override
-  Future<List<TourVoice>> voices() async => const [
-    TourVoice(id: 'zoe', name: 'Zoe', locale: 'en-US', quality: 2),
-    TourVoice(id: 'fred', name: 'Fred', locale: 'en-US'),
-  ];
-
-  @override
-  Future<void> say(String text, {String? voice}) async => said.add(text);
 
   @override
   Future<void> stop() async => stops++;
@@ -170,23 +160,13 @@ void main() {
   });
 
   group('sound', () {
-    testWidgets('chimes play without a voice', (tester) async {
+    testWidgets('a chime with each tap, and no speaking', (tester) async {
       final audio = _Audio();
       await launch(tester, audio: audio);
       expect(audio.cues, [TourCue.sparkle]);
       await tester.tap(find.text('Show me'));
       await settle(tester);
       expect(audio.cues, [TourCue.sparkle, TourCue.chime]);
-      expect(audio.said, isEmpty);
-    });
-
-    testWidgets('the voice greets by name and reads each step', (tester) async {
-      final audio = _Audio();
-      await launch(tester, audio: audio, sound: TourSound.voice);
-      expect(audio.said.single, startsWith('Hey Maya! Want a quick tour?'));
-      await tester.tap(find.text('Show me'));
-      await settle(tester);
-      expect(audio.said.last, startsWith('This is your number for today'));
     });
 
     testWidgets('no sound stays silent', (tester) async {
@@ -195,14 +175,13 @@ void main() {
       await tester.tap(find.text('Show me'));
       await settle(tester);
       expect(audio.cues, isEmpty);
-      expect(audio.said, isEmpty);
     });
 
-    testWidgets('the speaker button mutes and brings the sound back', (
+    testWidgets('the speaker button mutes and brings the chimes back', (
       tester,
     ) async {
       final audio = _Audio();
-      await launch(tester, audio: audio, sound: TourSound.voice);
+      await launch(tester, audio: audio);
       final state = AppScope.read(tester.element(find.byType(FirstRunTour)));
       await tester.tap(find.bySemanticsLabel('Mute the tour'));
       await settle(tester);
@@ -211,11 +190,11 @@ void main() {
 
       await tester.tap(find.bySemanticsLabel('Turn tour sound on'));
       await settle(tester);
-      expect(state.tourSound.sound, TourSound.voice);
-      expect(audio.said.last, startsWith('Hey Maya!'));
+      expect(state.tourSound.sound, TourSound.chimes);
+      expect(audio.cues.last, TourCue.sparkle);
     });
 
-    testWidgets('Settings picks the sound and the voice', (tester) async {
+    testWidgets('Settings turns the sound off and on', (tester) async {
       final audio = _Audio();
       await launch(tester, audio: audio, tour: TourProgress.seen);
       final state = AppScope.read(tester.element(find.byType(Scaffold).first));
@@ -225,16 +204,23 @@ void main() {
         ),
       );
       await settle(tester);
-      await tester.tap(find.text('Chimes + voice'));
+      await tester.ensureVisible(find.text('No sound'));
+      await tester.tap(find.text('No sound'));
       await settle(tester);
-      expect(state.tourSound.sound, TourSound.voice);
-      expect(audio.said.last, startsWith('Hi, I\'m Mochi!'));
+      expect(state.tourSound.sound, TourSound.off);
+      await tester.tap(find.text('Chimes'));
+      await settle(tester);
+      expect(state.tourSound.sound, TourSound.chimes);
+      expect(audio.cues.last, TourCue.chime);
+      expect(find.text('Chimes + voice'), findsNothing);
+    });
 
-      await tester.tap(find.text('Mochi\'s voice'));
-      await settle(tester);
-      await tester.tap(find.text('Fred'));
-      await settle(tester);
-      expect(state.tourSound.voice, 'fred');
+    test('an older "voice" setting becomes chimes', () {
+      expect(
+        TourSoundSettings.decode('voice|com.apple.voice.Zoe').sound,
+        TourSound.chimes,
+      );
+      expect(TourSoundSettings.decode('off|').sound, TourSound.off);
     });
   });
 }

@@ -28,7 +28,6 @@ class _Stop {
     required this.name,
     required this.title,
     required this.body,
-    required this.spoken,
     this.round = false,
     this.onHome = false,
   });
@@ -39,9 +38,6 @@ class _Stop {
   final String name;
   final String title;
   final String body;
-
-  /// What Mochi says out loud, when the voice is on.
-  final String spoken;
 
   /// Lit as a circle (the ring, the + button) rather than a rounded box.
   final bool round;
@@ -58,9 +54,6 @@ List<_Stop> _tourStops() => [
     body:
         'Spend under this and your money lasts. It updates every time you '
         'log something.',
-    spoken:
-        'This is your number for today. Spend under it, and your money '
-        'lasts.',
     round: true,
     onHome: true,
   ),
@@ -68,7 +61,6 @@ List<_Stop> _tourStops() => [
     tourRunwayKey,
     name: 'Runway',
     title: 'Will your money last?',
-    spoken: 'This is Runway. Covered means your money makes it to the end.',
     body:
         '“Covered” means it lasts to the end. “Days short” means cut back '
         'a little and it catches up.',
@@ -78,7 +70,6 @@ List<_Stop> _tourStops() => [
     tourAddKey,
     name: '+',
     title: 'Log spending in two taps',
-    spoken: 'Bought something? Tap plus to log it. You can even just say it.',
     body: 'Tap + whenever you buy something. Type it, or just say it.',
     round: true,
   ),
@@ -86,16 +77,12 @@ List<_Stop> _tourStops() => [
     tourSavingsKey,
     name: 'Savings',
     title: 'Put money aside',
-    spoken: 'Savings. Make a jar for something you want, and watch it fill up.',
     body: 'Make a jar for a trip or a concert and watch it fill up.',
   ),
   _Stop(
     tourCoachKey,
     name: 'Coach',
     title: 'Ask about your money',
-    spoken:
-        'Coach. Ask anything about your money, like, can I afford dinner on '
-        'Friday?',
     body:
         '“Can I afford a \$40 dinner Friday?” Coach answers from your own '
         'budget.',
@@ -106,14 +93,12 @@ List<_Stop> _tourStops() => [
             tourSocialKey,
             name: 'Squad',
             title: 'Budget with friends',
-            spoken: 'Squad. Keep a streak going with friends, and split bills.',
             body: 'Keep a streak going together and split bills.',
           )
         : _Stop(
             tourSocialKey,
             name: 'Friends',
             title: 'Split bills with friends',
-            spoken: 'Friends. Split a bill, and settle up later.',
             body: 'Add friends with a code, split a bill, and settle up later.',
           ),
 ];
@@ -157,7 +142,7 @@ class _FirstRunTourState extends State<FirstRunTour>
   /// The sound before muting from the tour, to bring back on unmute.
   TourSound _unmuted = TourSound.chimes;
 
-  /// Kept to stop Mochi talking when the tour closes.
+  /// Kept to stop the sound when the tour closes.
   late TourAudio _audio;
 
   int get _last => _stops.length + 1;
@@ -199,25 +184,16 @@ class _FirstRunTourState extends State<FirstRunTour>
     return topLeft & target.size;
   }
 
-  /// Chime, and Mochi reads the page, as the sound setting allows.
+  /// A chime as each page appears, unless the sound is off.
   void _announce(int page) {
     final state = AppScope.read(context);
-    final sound = state.tourSound;
     final audio = state.tourAudio;
-    if (sound.sound == TourSound.off) {
+    if (state.tourSound.sound == TourSound.off) {
       audio.stop();
       return;
     }
     final stop = page >= 1 && page <= _stops.length ? _stops[page - 1] : null;
     audio.cue(stop == null ? TourCue.sparkle : TourCue.chime);
-    if (sound.sound != TourSound.voice) return;
-    final line = switch (page) {
-      0 =>
-        '${_greetingName()} Want a quick tour? It only takes thirty seconds.',
-      _ when stop != null => stop.spoken,
-      _ => 'That\'s it! Log your first expense next time you buy something.',
-    };
-    audio.say(line, voice: sound.voice);
   }
 
   void _toggleSound() {
@@ -427,11 +403,6 @@ class _FirstRunTourState extends State<FirstRunTour>
   String _hello() {
     final name = _firstName;
     return '${name == null ? 'hey there!' : 'hey $name!'}\nwant a quick tour?';
-  }
-
-  String _greetingName() {
-    final name = _firstName;
-    return name == null ? 'Hey there!' : 'Hey $name!';
   }
 }
 

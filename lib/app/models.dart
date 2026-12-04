@@ -542,36 +542,30 @@ enum TourProgress {
 /// What the first-run tour sounds like.
 enum TourSound {
   off('No sound'),
-  chimes('Chimes'),
-  voice('Chimes + voice');
+  chimes('Chimes');
 
   const TourSound(this.label);
   final String label;
 }
 
-/// The tour's sound, and which of the phone's voices Mochi uses. Kept on
-/// this device.
+/// The tour's sound, kept on this device: a soft chime with each tap, or
+/// nothing.
 class TourSoundSettings {
-  const TourSoundSettings({this.sound = TourSound.chimes, this.voice});
+  const TourSoundSettings({this.sound = TourSound.chimes});
 
   final TourSound sound;
 
-  /// The phone's id for the chosen voice, or null for the best one it has.
-  final String? voice;
+  TourSoundSettings copyWith({TourSound? sound}) =>
+      TourSoundSettings(sound: sound ?? this.sound);
 
-  TourSoundSettings copyWith({TourSound? sound, String? voice}) =>
-      TourSoundSettings(sound: sound ?? this.sound, voice: voice ?? this.voice);
+  String encode() => sound.name;
 
-  /// For storage: "voice|com.apple.voice.premium.en-US.Zoe".
-  String encode() => '${sound.name}|${voice ?? ''}';
-
+  /// Older builds could store "voice" plus a voice id; that's chimes now.
   static TourSoundSettings decode(String? value) {
     if (value == null) return const TourSoundSettings();
-    final [sound, ...rest] = value.split('|');
-    final voice = rest.join('|');
+    final name = value.split('|').first;
     return TourSoundSettings(
-      sound: TourSound.values.asNameMap()[sound] ?? TourSound.chimes,
-      voice: voice.isEmpty ? null : voice,
+      sound: name == TourSound.off.name ? TourSound.off : TourSound.chimes,
     );
   }
 }

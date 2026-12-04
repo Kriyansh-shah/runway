@@ -1667,10 +1667,7 @@ class AppState extends ChangeNotifier {
 
   /// What the tour sounds like on this phone. Not synced.
   void setTourSound(TourSoundSettings settings) {
-    if (settings.sound == _tourSound.sound &&
-        settings.voice == _tourSound.voice) {
-      return;
-    }
+    if (settings.sound == _tourSound.sound) return;
     _tourSound = settings;
     notifyListeners();
     _persist(() => _repo.setTourSound(settings), budget: false);
