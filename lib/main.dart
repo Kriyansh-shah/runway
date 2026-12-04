@@ -36,6 +36,7 @@ import 'screens/launch_intro.dart';
 import 'screens/lock_gate.dart';
 import 'screens/welcome_screen.dart';
 import 'screens/setup_screen.dart';
+import 'screens/startup_problem.dart';
 import 'widgets/pointer_glow.dart';
 
 Future<void> main() async {
@@ -51,10 +52,11 @@ Future<void> main() async {
   }
 
   // Everything is saved in runway.sqlite on this device. On first launch it
-  // is filled with demo data once; after that it's your real data.
-  final repository = DriftBudgetRepository(await RunwayDatabase.onDevice());
-  final data = await repository.load();
-  final user = await repository.currentUser();
+  // is filled with demo data once; after that it's your real data. If it
+  // can't be opened, a screen says so and offers to try again.
+  final (:repository, :data, :user) = await openLocalData(
+    () async => DriftBudgetRepository(await RunwayDatabase.onDevice()),
+  );
   // Optional Google sign-in (iPhone, Android, web). If it can't start, the
   // app still opens, name-only.
   AccountService accounts = const NoAccounts();

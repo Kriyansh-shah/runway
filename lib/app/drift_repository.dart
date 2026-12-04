@@ -144,7 +144,7 @@ class DriftBudgetRepository implements BudgetRepository {
       ],
       challengeStart: challengeStart == null
           ? dateOnly(_clock())
-          : _day(DateTime.parse(challengeStart)),
+          : dateOnly(DateTime.parse(challengeStart).toLocal()),
       needsSetup: setUpAt == null,
       appLock: appLock == 'on',
       reminders: ReminderSettings.decode(reminders),
@@ -398,17 +398,25 @@ class DriftBudgetRepository implements BudgetRepository {
 
   @override
   Future<void> updateExpense(Expense expense) async {
-    await (_db.update(
-      _db.expenses,
-    )..where((e) => e.id.equals(expense.id))).write(
-      ExpensesCompanion(
-        amountCents: Value(_cents(expense.amount)),
-        category: Value(expense.category),
-        isNeed: Value(expense.isNeed),
-        note: Value(expense.note),
-        customCategoryId: Value(expense.custom?.id),
-      ),
-    );
+    final updated =
+        await (_db.update(
+          _db.expenses,
+        )..where((e) => e.id.equals(expense.id))).write(
+          ExpensesCompanion(
+            amountCents: Value(_cents(expense.amount)),
+            category: Value(expense.category),
+            isNeed: Value(expense.isNeed),
+            note: Value(expense.note),
+            customCategoryId: Value(expense.custom?.id),
+          ),
+        );
+    _mustHaveSaved(updated, 'expense');
+  }
+
+  /// A change that matched no row saved nothing; failing makes the app
+  /// undo it on screen and say so, instead of showing it as saved.
+  static void _mustHaveSaved(int rows, String what) {
+    if (rows == 0) throw NothingToUpdateException(what);
   }
 
   @override
@@ -462,14 +470,13 @@ class DriftBudgetRepository implements BudgetRepository {
       _setExpenseDeleted(expenseId, _clock());
 
   @override
-  Future<void> restoreExpense(String expenseId) =>
-      _setExpenseDeleted(expenseId, null);
+  Future<void> restoreExpense(String expenseId) async =>
+      _mustHaveSaved(await _setExpenseDeleted(expenseId, null), 'expense');
 
-  Future<void> _setExpenseDeleted(String id, DateTime? at) async {
-    await (_db.update(_db.expenses)..where((e) => e.id.equals(id))).write(
-      ExpensesCompanion(deletedAt: Value(at)),
-    );
-  }
+  Future<int> _setExpenseDeleted(String id, DateTime? at) =>
+      (_db.update(_db.expenses)..where((e) => e.id.equals(id))).write(
+        ExpensesCompanion(deletedAt: Value(at)),
+      );
 
   @override
   Future<void> splitBill(List<BillSplit> splits, Expense? myShare) async {
@@ -501,8 +508,10 @@ class DriftBudgetRepository implements BudgetRepository {
 
   @override
   Future<void> settleSplit(String splitId) async {
-    await (_db.update(_db.billSplits)..where((s) => s.id.equals(splitId)))
-        .write(BillSplitsCompanion(settledAt: Value(_clock())));
+    final updated =
+        await (_db.update(_db.billSplits)..where((s) => s.id.equals(splitId)))
+            .write(BillSplitsCompanion(settledAt: Value(_clock())));
+    _mustHaveSaved(updated, 'IOU');
   }
 
   @override
@@ -516,8 +525,8 @@ class DriftBudgetRepository implements BudgetRepository {
       await (_db.update(_db.terms)..where((t) => t.id.equals(id))).write(
         TermsCompanion(
           name: Value(term.name),
-          start: Value(term.start),
-          end: Value(term.end),
+          start: Value(_utcDay(term.start)),
+          end: Value(_utcDay(term.end)),
           startingBalanceCents: Value(_cents(term.startingBalance)),
           period: Value(term.period),
           savingsGoalCents: Value(_cents(term.savingsGoal)),
@@ -544,15 +553,17 @@ class DriftBudgetRepository implements BudgetRepository {
 
   @override
   Future<void> updateUpcomingCost(UpcomingCost cost) async {
-    await (_db.update(
-      _db.upcomingCosts,
-    )..where((c) => c.id.equals(cost.id))).write(
-      UpcomingCostsCompanion(
-        name: Value(cost.name),
-        amountCents: Value(_cents(cost.amount)),
-        dueDate: Value(cost.dueDate),
-      ),
-    );
+    final updated =
+        await (_db.update(
+          _db.upcomingCosts,
+        )..where((c) => c.id.equals(cost.id))).write(
+          UpcomingCostsCompanion(
+            name: Value(cost.name),
+            amountCents: Value(_cents(cost.amount)),
+            dueDate: Value(_utcDay(cost.dueDate)),
+          ),
+        );
+    _mustHaveSaved(updated, 'upcoming cost');
   }
 
   @override
@@ -570,7 +581,7 @@ class DriftBudgetRepository implements BudgetRepository {
             (c) =>
                 c.billId.equals(bill.id) &
                 c.paidAt.isNull() &
-                c.dueDate.isBiggerOrEqualValue(from),
+                c.dueDate.isBiggerOrEqualValue(_utcDay(from)),
           ))
           .write(
             UpcomingCostsCompanion(
@@ -591,8 +602,8 @@ class DriftBudgetRepository implements BudgetRepository {
         IncomesCompanion(
           name: Value(income.name),
           amountCents: Value(_cents(income.amount)),
-          firstDate: Value(income.firstDate),
-          endsOn: Value(income.endsOn),
+          firstDate: Value(_utcDay(income.firstDate)),
+          endsOn: Value(_utcDayOrNull(income.endsOn)),
         ),
       );
       if (continuedBy != null) {
@@ -615,7 +626,7 @@ class DriftBudgetRepository implements BudgetRepository {
               emoji: bill.emoji,
               name: bill.name,
               amountCents: _cents(bill.amount),
-              firstDue: bill.firstDue,
+              firstDue: _utcDay(bill.firstDue),
               createdAt: _clock(),
             ),
           );
@@ -636,7 +647,7 @@ class DriftBudgetRepository implements BudgetRepository {
             (c) =>
                 c.billId.equals(billId) &
                 c.paidAt.isNull() &
-                c.dueDate.isBiggerOrEqualValue(from),
+                c.dueDate.isBiggerOrEqualValue(_utcDay(from)),
           ))
           .go();
     });
@@ -668,7 +679,7 @@ class DriftBudgetRepository implements BudgetRepository {
   @override
   Future<void> stopIncome(String incomeId, DateTime endsOn) async {
     await (_db.update(_db.incomes)..where((i) => i.id.equals(incomeId))).write(
-      IncomesCompanion(endsOn: Value(endsOn)),
+      IncomesCompanion(endsOn: Value(_utcDay(endsOn))),
     );
   }
 
@@ -769,6 +780,12 @@ class DriftBudgetRepository implements BudgetRepository {
     // Sync started at schema 6. A 6 snapshot reads fine as a 7 one: 7 only
     // added the jar tables, which it simply doesn't have.
     if (schema > _db.schemaVersion) throw const SnapshotTooNewException();
+    // JSON holds dates as moments, read back here in this phone's zone.
+    // From schema 8 a date-only value is UTC midnight of its day; before,
+    // it was midnight where it was saved, read in this zone like the
+    // schema 8 database upgrade does.
+    DateTime day(DateTime d) => _utcDay(schema >= 8 ? d.toUtc() : d);
+    DateTime? dayOrNull(DateTime? d) => d == null ? null : day(d);
     final tables = (snapshot['tables'] as Map).cast<String, Object?>();
     List<Map<String, dynamic>> rows(TableInfo<Table, Object?> t) => [
       for (final r in (tables[t.actualTableName] as List?) ?? const [])
@@ -783,21 +800,32 @@ class DriftBudgetRepository implements BudgetRepository {
         await _db.delete(table).go();
       }
       await _db.batch((b) {
-        b.insertAll(_db.terms, rows(_db.terms).map(TermRow.fromJson));
+        b.insertAll(_db.terms, [
+          for (final t in rows(_db.terms).map(TermRow.fromJson))
+            t.copyWith(start: day(t.start), end: day(t.end)),
+        ]);
         b.insertAll(
           _db.customCategories,
           rows(_db.customCategories).map(CustomCategoryRow.fromJson),
         );
-        b.insertAll(
-          _db.repeatingBills,
-          rows(_db.repeatingBills).map(RepeatingBillRow.fromJson),
-        );
-        b.insertAll(_db.incomes, rows(_db.incomes).map(IncomeRow.fromJson));
+        b.insertAll(_db.repeatingBills, [
+          for (final r in rows(
+            _db.repeatingBills,
+          ).map(RepeatingBillRow.fromJson))
+            r.copyWith(firstDue: day(r.firstDue)),
+        ]);
+        b.insertAll(_db.incomes, [
+          for (final i in rows(_db.incomes).map(IncomeRow.fromJson))
+            i.copyWith(
+              firstDate: day(i.firstDate),
+              endsOn: Value(dayOrNull(i.endsOn)),
+            ),
+        ]);
         b.insertAll(_db.expenses, rows(_db.expenses).map(ExpenseRow.fromJson));
-        b.insertAll(
-          _db.upcomingCosts,
-          rows(_db.upcomingCosts).map(UpcomingCostRow.fromJson),
-        );
+        b.insertAll(_db.upcomingCosts, [
+          for (final c in rows(_db.upcomingCosts).map(UpcomingCostRow.fromJson))
+            c.copyWith(dueDate: day(c.dueDate)),
+        ]);
         b.insertAll(
           _db.billSplits,
           rows(_db.billSplits).map(BillSplitRow.fromJson),
@@ -840,6 +868,13 @@ class DriftBudgetRepository implements BudgetRepository {
           for (final c in upcoming) _costRow(c, termId),
         ]);
       });
+      // The demo's people aren't real; once the budget is, they go.
+      await (_db.delete(
+        _db.friends,
+      )..where((f) => f.id.isIn(MockBudgetRepository.sampleFriendIds))).go();
+      await (_db.delete(
+        _db.billSplits,
+      )..where((s) => s.id.isIn(MockBudgetRepository.sampleSplitIds))).go();
       await _setMeta(_setUpAtKey, now.toIso8601String());
       await _setMeta(_savingsAskedKey, now.toIso8601String());
       _termId = termId;
@@ -884,8 +919,8 @@ class DriftBudgetRepository implements BudgetRepository {
         .insert(
           TermsCompanion.insert(
             name: term.name,
-            start: term.start,
-            end: term.end,
+            start: _utcDay(term.start),
+            end: _utcDay(term.end),
             startingBalanceCents: _cents(term.startingBalance),
             period: Value(term.period),
             savingsGoalCents: Value(_cents(term.savingsGoal)),
@@ -905,8 +940,8 @@ class DriftBudgetRepository implements BudgetRepository {
           .insert(
             TermsCompanion.insert(
               name: data.term.name,
-              start: data.term.start,
-              end: data.term.end,
+              start: _utcDay(data.term.start),
+              end: _utcDay(data.term.end),
               startingBalanceCents: _cents(data.term.startingBalance),
             ),
           );
@@ -956,8 +991,16 @@ class DriftBudgetRepository implements BudgetRepository {
   static int _cents(double dollars) => (dollars * 100).round();
   static double _dollars(int cents) => cents / 100;
 
-  /// Calendar dates (term start, due dates) come back as local midnight.
-  static DateTime _day(DateTime d) => dateOnly(d.toLocal());
+  /// Calendar dates (term start, due dates; see
+  /// [RunwayDatabase.dateOnlyColumns]) are stored as UTC midnight of the
+  /// day, so they mean the same day in any time zone...
+  static DateTime _utcDay(DateTime d) => DateTime.utc(d.year, d.month, d.day);
+
+  static DateTime? _utcDayOrNull(DateTime? d) => d == null ? null : _utcDay(d);
+
+  /// ...and come back as local midnight of that day.
+  static DateTime _day(DateTime d) =>
+      d.isUtc ? DateTime(d.year, d.month, d.day) : dateOnly(d);
 
   static Term _term(TermRow r) => Term(
     name: r.name,
@@ -1009,7 +1052,7 @@ class DriftBudgetRepository implements BudgetRepository {
         emoji: c.emoji,
         name: c.name,
         amountCents: _cents(c.amount),
-        dueDate: c.dueDate,
+        dueDate: _utcDay(c.dueDate),
         billId: Value(c.billId),
       );
 
@@ -1023,8 +1066,8 @@ class DriftBudgetRepository implements BudgetRepository {
     name: i.name,
     amountCents: _cents(i.amount),
     frequency: i.frequency,
-    firstDate: i.firstDate,
-    endsOn: Value(i.endsOn),
+    firstDate: _utcDay(i.firstDate),
+    endsOn: Value(_utcDayOrNull(i.endsOn)),
     createdAt: createdAt,
   );
 

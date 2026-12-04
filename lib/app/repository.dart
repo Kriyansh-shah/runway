@@ -87,7 +87,8 @@ abstract interface class BudgetRepository {
   /// Replaces the current term with the user's own: the old term (and its
   /// expenses) is archived with [saved] kept of its savings goal, repeating
   /// bills are stopped, and [term] starts empty with [upcoming] reserved.
-  /// Setup asks for a savings goal, so Home stops asking.
+  /// Setup asks for a savings goal, so Home stops asking. The demo's sample
+  /// friends and IOUs are removed.
   Future<void> startTerm(
     Term term,
     List<UpcomingCost> upcoming, {
@@ -169,6 +170,16 @@ abstract interface class BudgetRepository {
 /// A synced budget saved by a newer version of Runway.
 class SnapshotTooNewException implements Exception {
   const SnapshotTooNewException();
+}
+
+/// A change to something that isn't in the database (anymore), so nothing
+/// was saved. Reported like any failed save.
+class NothingToUpdateException implements Exception {
+  const NothingToUpdateException(this.what);
+  final String what;
+
+  @override
+  String toString() => 'NothingToUpdateException: no $what to update';
 }
 
 /// Nothing is saved: every launch starts from the same demo data.
@@ -360,6 +371,11 @@ class MockBudgetRepository implements BudgetRepository {
   /// Total of the seeded past expenses. Tuned so the demo lands at
   /// "14 days short" with today's coffee included.
   static const seededTotal = 1170.0;
+
+  /// The demo's sample friends and IOUs (see [seed]). Nobody real: they're
+  /// removed when the person sets up their own budget.
+  static const sampleFriendIds = {'maya', 'aarav', 'jules'};
+  static const sampleSplitIds = {'pizza', 'wifi'};
 
   /// Deterministic demo data relative to [now].
   static BudgetData seed(DateTime now) {
