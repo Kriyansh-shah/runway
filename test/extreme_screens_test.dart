@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:runway/app/app_state.dart';
 import 'package:runway/app/auth.dart';
+import 'package:runway/app/features.dart';
 import 'package:runway/app/models.dart';
 import 'package:runway/app/repository.dart';
 import 'package:runway/main.dart';
+import 'package:runway/widgets/content_width.dart';
 
 final _now = DateTime(2026, 10, 2, 15);
 
@@ -108,6 +110,107 @@ void main() {
 
   testWidgets('nothing at all: \$0 and no spending', (tester) async {
     await _visitEveryTab(tester, _state(balance: 0));
+    expect(tester.takeException(), isNull);
+  });
+
+  group('wide screens', () {
+    /// Every tab at [size] (logical pixels), with [insets] like a notched
+    /// phone on its side.
+    Future<void> visit(
+      WidgetTester tester,
+      Size size, {
+      EdgeInsets insets = EdgeInsets.zero,
+    }) async {
+      tester.view.physicalSize = size * 2;
+      tester.view.devicePixelRatio = 2;
+      tester.view.padding = FakeViewPadding(
+        left: insets.left * 2,
+        right: insets.right * 2,
+        bottom: insets.bottom * 2,
+      );
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RunwayApp(state: _state(balance: 2000), intro: false),
+      );
+      await _settle(tester);
+      expect(find.text('Safe to spend today'), findsOneWidget);
+      final ring = tester.getCenter(find.text('Safe to spend today'));
+      expect(ring.dx, closeTo(size.width / 2, 1));
+      final tabs = [
+        'Savings',
+        'Coach',
+        if (Features.socialTab) Features.squad ? 'Squad' : 'Friends',
+        'Home',
+      ];
+      for (final tab in tabs) {
+        await tester.tap(find.text(tab).last);
+        await _settle(tester);
+      }
+      expect(tester.takeException(), isNull);
+    }
+
+    testWidgets('iPad landscape: centered, nothing overflows', (tester) async {
+      await visit(tester, const Size(1366, 1024));
+      final home = tester.getRect(find.text('Runway').first);
+      expect(home.left, greaterThan((1366 - maxContentWidth) / 2 - 1));
+    });
+
+    testWidgets('a notched phone on its side keeps the nav bar clear', (
+      tester,
+    ) async {
+      await visit(
+        tester,
+        const Size(844, 390),
+        insets: const EdgeInsets.only(left: 47, right: 47, bottom: 21),
+      );
+      final nav = tester.getRect(find.text('Home').last);
+      expect(nav.left, greaterThan(47));
+    });
+
+    testWidgets('phones are unchanged', (tester) async {
+      tester.view.physicalSize = const Size(780, 1688);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RunwayApp(state: _state(balance: 2000), intro: false),
+      );
+      await _settle(tester);
+      final card = tester.getRect(find.text('Runway').first);
+      expect(card.left, lessThan(60));
+    });
+  });
+
+  testWidgets('after the semester ends, Home offers the next one', (
+    tester,
+  ) async {
+    final ended = DateTime(2027, 1, 10, 12);
+    final demo = MockBudgetRepository.seed(ended);
+    final state = AppState(
+      repository: MockBudgetRepository(now: ended),
+      data: BudgetData(
+        term: Term(
+          name: 'Fall',
+          start: DateTime(2026, 9, 1),
+          end: DateTime(2026, 12, 11),
+          startingBalance: 2000,
+        ),
+        expenses: const [],
+        upcoming: const [],
+        friends: demo.friends,
+        splits: demo.splits,
+        challengeStart: demo.challengeStart,
+        savingsAsked: true,
+      ),
+      user: const UserProfile(name: 'Alex', email: 'alex@uni.edu'),
+      clock: () => ended,
+    );
+    await tester.pumpWidget(RunwayApp(state: state, intro: false));
+    await _settle(tester);
+    expect(find.text('Safe to spend today'), findsNothing);
+    expect(find.text('Your semester ended'), findsOneWidget);
+    await tester.tap(find.text('Start your next semester'));
+    await _settle(tester);
+    expect(find.text('Start a new semester?'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

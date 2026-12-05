@@ -139,6 +139,9 @@ Map<String, int> computeShares({
   if (totalCents <= 0) {
     throw const SplitInputException('Enter what it cost.');
   }
+  if (totalCents > maxSplitCents) {
+    throw const SplitInputException('Splits go up to \$100,000.');
+  }
   switch (kind) {
     case SplitKind.equal:
       return _byWeights(totalCents, {for (final p in people) p: 1}, roundingTo);

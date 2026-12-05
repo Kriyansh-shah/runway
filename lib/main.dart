@@ -22,6 +22,7 @@ import 'app/models.dart';
 import 'app/on_device_coach.dart';
 import 'app/quick_log.dart';
 import 'app/reminders.dart';
+import 'app/screen_privacy.dart';
 import 'app/squad.dart';
 import 'app/supabase_accounts.dart';
 import 'app/supabase_budget_backups.dart';
@@ -34,6 +35,7 @@ import 'screens/launch_intro.dart';
 import 'screens/lock_gate.dart';
 import 'screens/welcome_screen.dart';
 import 'screens/setup_screen.dart';
+import 'screens/startup_problem.dart';
 import 'widgets/pointer_glow.dart';
 
 Future<void> main() async {
@@ -49,10 +51,11 @@ Future<void> main() async {
   }
 
   // Everything is saved in runway.sqlite on this device. On first launch it
-  // is filled with demo data once; after that it's your real data.
-  final repository = DriftBudgetRepository(await RunwayDatabase.onDevice());
-  final data = await repository.load();
-  final user = await repository.currentUser();
+  // is filled with demo data once; after that it's your real data. If it
+  // can't be opened, a screen says so and offers to try again.
+  final (:repository, :data, :user) = await openLocalData(
+    () async => DriftBudgetRepository(await RunwayDatabase.onDevice()),
+  );
   // Optional Google sign-in (iPhone, Android, web). If it can't start, the
   // app still opens, name-only.
   AccountService accounts = const NoAccounts();
@@ -121,23 +124,36 @@ Future<void> main() async {
   // A fresh device that's signed in (the web after Google's redirect) asks
   // for the sync passphrase before setup, so it checks before showing
   // anything; otherwise sync catches up in the background.
+  //
+  // A monthly budget moves on once its month is over, also when the app
+  // comes back from the background in a new month. Only after sync has
+  // caught up: a phone that was away would otherwise start the month on
+  // its old copy, and that change, being the newest, would replace newer
+  // edits from other devices. (Offline, the check fails fast and the
+  // month starts anyway.)
+  Future<void> syncThenNewMonth() async {
+    await state.sync.check();
+    state.startNewMonthIfDue();
+  }
+
   if (state.account != null && state.needsSetup) {
     await state.sync.check().timeout(
       const Duration(seconds: 6),
       onTimeout: () {},
     );
+    state.startNewMonthIfDue();
+    unawaited(state.checkForRecap());
   } else {
-    unawaited(state.sync.check());
+    // Offers a recap for a month that just ended (or one never shown),
+    // once the month has moved on.
+    unawaited(syncThenNewMonth().then((_) => state.checkForRecap()));
   }
   // Loaded early so Split a bill can offer your squad from any tab.
   if (Features.socialTab && state.account != null) {
     unawaited(state.refreshSquad());
   }
-  // A monthly budget moves on once its month is over, also when the app
-  // comes back from the background in a new month.
-  state.startNewMonthIfDue();
-  // Offers a recap for a month that just ended (or one never shown).
-  unawaited(state.checkForRecap());
+  // Today's numbers move on at midnight while the app is open.
+  state.refreshForToday();
   unawaited(state.checkForWeekRecap());
   ready = state;
   if (launchTap case final tap?) state.reminderTapped(tap);
@@ -165,10 +181,21 @@ Future<void> main() async {
     state.addListener(shareWithSiri);
     shareWithSiri();
   }
+  // With the app lock on, Android keeps balances out of Recents and
+  // screenshots.
+  if (ScreenPrivacy.available) {
+    var secure = state.appLockEnabled;
+    unawaited(ScreenPrivacy.setSecure(secure));
+    state.addListener(() {
+      if (state.appLockEnabled == secure) return;
+      secure = state.appLockEnabled;
+      unawaited(ScreenPrivacy.setSecure(secure));
+    });
+  }
   AppLifecycleListener(
     onResume: () {
-      state.startNewMonthIfDue();
-      unawaited(state.sync.check());
+      state.refreshForToday();
+      unawaited(syncThenNewMonth());
       unawaited(state.checkForWeekRecap());
       state.refreshReminders();
       unawaited(takeSiriLogs());

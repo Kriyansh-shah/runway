@@ -401,10 +401,14 @@ class _FriendSheetState extends State<_FriendSheet> {
                 height: 50,
                 gradient: AppGradients.hot,
                 glow: AppColors.lilac,
-                onTap: () {
-                  Navigator.of(context).pop();
-                  showSplitBillSheet(context, withFriend: person.id);
-                },
+                // Only friends; someone you just have money with can
+                // still settle up.
+                onTap: state.canSplitWith(person.id)
+                    ? () {
+                        Navigator.of(context).pop();
+                        showSplitBillSheet(context, withFriend: person.id);
+                      }
+                    : null,
               ),
             ),
           ],

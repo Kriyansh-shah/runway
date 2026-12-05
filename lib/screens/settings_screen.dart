@@ -21,6 +21,7 @@ import '../widgets/pet_card.dart';
 import '../widgets/ph_icons.dart';
 import '../widgets/pressable.dart';
 import '../widgets/transitions.dart';
+import 'tour_settings.dart';
 import 'welcome_screen.dart';
 import 'history_screen.dart';
 import 'money_actions.dart';
@@ -57,7 +58,9 @@ class SettingsScreen extends StatelessWidget {
   static String _newWhat(Term term) =>
       term.period == BudgetPeriod.monthly ? 'budget' : 'semester';
 
-  Future<void> _newSemester(BuildContext context) async {
+  /// Asks, then opens setup for the next semester or budget. Also Home's
+  /// button once a semester has ended.
+  static Future<void> startNewTerm(BuildContext context) async {
     final navigator = Navigator.of(context);
     final what = _newWhat(AppScope.read(context).term);
     final ok = await showActionSheet<bool>(
@@ -177,6 +180,8 @@ class SettingsScreen extends StatelessWidget {
                     const SectionHeader('Account'),
                     const _AccountCard(),
                   ],
+                  const SectionHeader('Tour'),
+                  const TourSettingsCard(),
                   const SectionHeader('Security'),
                   const _AppLockCard(),
                   if (state.reminderScheduler.supported) ...[
@@ -264,7 +269,7 @@ class SettingsScreen extends StatelessWidget {
                         _LinkRow(
                           icon: PhIcons.calendarBlank,
                           label: 'Start a new ${_newWhat(state.term)}',
-                          onTap: () => _newSemester(context),
+                          onTap: () => startNewTerm(context),
                         ),
                         Divider(height: 1, color: AppColors.hairline),
                         _LinkRow(
@@ -284,15 +289,6 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     child: Column(
                       children: [
-                        _LinkRow(
-                          icon: PhIcons.sparkle,
-                          label: 'Show the tour again',
-                          onTap: () {
-                            state.tourRequested.value = true;
-                            Navigator.of(context).popUntil((r) => r.isFirst);
-                          },
-                        ),
-                        Divider(height: 1, color: AppColors.hairline),
                         _LinkRow(
                           icon: PhIcons.lock,
                           label: 'Privacy policy',

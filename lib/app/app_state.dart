@@ -71,6 +71,8 @@ class AppState extends ChangeNotifier {
       },
       importBudget: _importBudget,
       userId: () => account?.id,
+      instanceId: _repo.syncInstanceId,
+      needsSetup: () => _needsSetup,
       cipher: budgetCipher,
     )..addListener(notifyListeners);
   }
@@ -78,12 +80,43 @@ class AppState extends ChangeNotifier {
   /// Encrypted budget sync across the person's signed-in devices.
   late final BudgetSyncController sync;
 
-  /// Replaces everything with a budget synced from another device.
-  Future<void> _importBudget(Map<String, Object?> snapshot) async {
-    await _lastWrite;
-    await _repo.importSnapshot(snapshot);
-    _apply(await _repo.load());
-    _changed();
+  /// Replaces everything with a budget synced from another device, unless
+  /// [stale] says this device changed meanwhile or a save is still waiting
+  /// (it was made on the budget as it is now); then nothing is replaced
+  /// and it returns false. It runs in line with saves, so none can land
+  /// halfway through.
+  Future<bool> _importBudget(
+    Map<String, Object?> snapshot,
+    bool Function() stale,
+  ) {
+    final done = Completer<bool>();
+    _lastWrite = _lastWrite.then((_) async {
+      try {
+        if (stale() || _pendingWrites > 0) return done.complete(false);
+        await _repo.importSnapshot(snapshot);
+        _apply(await _repo.load());
+        _changed();
+        if (_pendingWrites > 0) {
+          // Saves made during the import changed the old budget on screen;
+          // once they're stored, show what's really there.
+          _lastWrite = _lastWrite
+              .then((_) async {
+                if (_disposed) return;
+                _apply(await _repo.load());
+                _changed();
+              })
+              .catchError((Object error, StackTrace stack) {
+                _report(error, stack, 'while reloading after a sync');
+              });
+        }
+        done.complete(true);
+      } on SnapshotTooNewException {
+        done.completeError(SyncException.updateNeeded);
+      } on Object catch (error, stack) {
+        done.completeError(error, stack);
+      }
+    });
+    return done.future;
   }
 
   final BudgetRepository _repo;
@@ -380,8 +413,12 @@ class AppState extends ChangeNotifier {
   /// What Siri needs to answer "how much can I spend today?" without
   /// opening the app (see ios/Runner/VoiceLog.swift). Null before setup.
   /// Days are local "yyyy-mm-dd" keys, so Siri can tell if it's stale.
+  /// With the app lock on there are no numbers at all, only that it's
+  /// locked: Siri then says to open Runway, and nothing readable is left
+  /// on the phone outside the app.
   Map<String, Object?>? get siriSummary {
     if (_needsSetup) return null;
+    if (_appLock) return const {'locked': true};
     final s = _snapshot;
     final now = today;
     String key(DateTime d) =>
@@ -436,7 +473,7 @@ class AppState extends ChangeNotifier {
     realSquad ? _splits.where((s) => !_sampleSplitIds.contains(s.id)) : _splits,
   );
 
-  static const _sampleSplitIds = {'pizza', 'wifi'};
+  static const _sampleSplitIds = MockBudgetRepository.sampleSplitIds;
 
   /// Who a bill can be split with when Squad isn't real: the sample
   /// friends (IOUs stay on the phone). With real squads see [friendPeople].
@@ -843,6 +880,26 @@ class AppState extends ChangeNotifier {
   List<Person> get friendPeople =>
       [...?_social?.friends]..sort((a, b) => a.name.compareTo(b.name));
 
+  /// The Friends list: [friendPeople], plus anyone else you still have
+  /// money with (a squadmate while squads are off, a removed friend), by
+  /// name, so no balance goes missing. Only [friendPeople] can be split
+  /// with.
+  List<Person> get balancePeople {
+    final social = _social;
+    if (social == null) return const [];
+    final friends = friendPeople;
+    final ids = {for (final f in friends) f.id};
+    return [
+      ...friends,
+      for (final id in friendBalances.keys)
+        if (!ids.contains(id)) ?social.people[id],
+    ]..sort((a, b) => a.name.compareTo(b.name));
+  }
+
+  /// Whether [personId] is a friend you can split with now.
+  bool canSplitWith(String personId) =>
+      friendPeople.any((p) => p.id == personId);
+
   /// Anyone you know or have split with, by account ID.
   Person? person(String id) => _social?.people[id];
 
@@ -920,6 +977,20 @@ class AppState extends ChangeNotifier {
   Future<void> _reload() async =>
       _setSocial(await squadService.sync(_squadStats));
 
+  /// [_reload] after a change the server already saved. If only the
+  /// refresh fails, the change still counts as made (trying it again would
+  /// make it twice), so the problem shows in [squadError] instead.
+  Future<void> _reloadAfterSaved() async {
+    try {
+      await _reload();
+    } on SquadException catch (e) {
+      _squadError = e.message;
+    } on Object catch (error, stack) {
+      _report(error, stack, 'while refreshing friends after a change');
+      _squadError = 'Saved. Couldn\'t refresh the list just now.';
+    }
+  }
+
   void _setSocial(SocialData? social) {
     _social = social;
     _byScope = social == null
@@ -935,8 +1006,19 @@ class AppState extends ChangeNotifier {
                 for (final s in social.squads) s.id,
             },
           );
-    if (social != null) unawaited(_bringInSplits(social));
+    if (social != null) {
+      // One at a time: two refreshes close together mustn't both add the
+      // same split before either is saved.
+      final next = _splitsBroughtIn
+          .catchError((Object _) {})
+          .then((_) => _bringInSplits(social));
+      _splitsBroughtIn = next;
+      unawaited(next);
+    }
   }
+
+  /// The latest [_bringInSplits]; the next one waits for it.
+  Future<void> _splitsBroughtIn = Future.value();
 
   /// Your part of each split from a friend becomes an expense in your
   /// budget (once: `sx-<split id>`), and leaves again if the split is
@@ -958,6 +1040,8 @@ class AppState extends ChangeNotifier {
       final date = e.createdAt.toLocal();
       if (mine <= 0 ||
           known.contains(id) ||
+          // Added on screen but maybe not saved yet (a split you just made).
+          _expenses.any((x) => x.id == id) ||
           date.isBefore(_term.start) ||
           dateOnly(date).isAfter(_term.end)) {
         continue;
@@ -985,7 +1069,7 @@ class AppState extends ChangeNotifier {
   /// Starts a squad and shows it. Throws [SquadException] when it fails.
   Future<void> createSquad(String name) => _squadCall(() async {
     _selectedSquadId = await squadService.create(name, _squadStats);
-    await _reload();
+    await _reloadAfterSaved();
   }, rethrowErrors: true);
 
   /// Joins with an invite code; false when the code doesn't work. Throws
@@ -1095,8 +1179,10 @@ class AppState extends ChangeNotifier {
     String? squadId,
     CustomCategory? custom,
   }) async {
+    if (totalCents > maxSplitCents) {
+      throw const SquadException('Splits go up to \$100,000.');
+    }
     if (totalCents <= 0 ||
-        totalCents > maxSplitCents ||
         shares.isEmpty ||
         shares.values.any((c) => c < 0) ||
         shares.values.fold(0, (a, b) => a + b) != totalCents) {
@@ -1132,7 +1218,7 @@ class AppState extends ChangeNotifier {
         _changed();
         _persist(() => _repo.addExpense(expense));
       }
-      await _reload();
+      await _reloadAfterSaved();
     }, rethrowErrors: true);
   }
 
@@ -1176,7 +1262,7 @@ class AppState extends ChangeNotifier {
     if (items.isEmpty) return;
     await _squadCall(() async {
       await squadService.recordSettlements(items);
-      await _reload();
+      await _reloadAfterSaved();
     }, rethrowErrors: true);
   }
 
@@ -1195,10 +1281,11 @@ class AppState extends ChangeNotifier {
     if (myShare != 0) _checkAmount(myShare);
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final added = [
-      for (final e in owed.entries)
+      // The position keeps "Sam" and "sam" apart.
+      for (final (i, e) in owed.entries.indexed)
         if (e.value > 0)
           BillSplit(
-            id: 's$stamp-${e.key.toLowerCase()}',
+            id: 's$stamp-$i-${e.key.toLowerCase()}',
             person: e.key,
             amount: e.value,
             note: description,
@@ -1295,6 +1382,8 @@ class AppState extends ChangeNotifier {
 
   /// Unlinks the account on this phone. The budget stays.
   Future<void> signOutAccount() async {
+    // A change still waiting to upload would be lost with the sync key.
+    await sync.flush().timeout(const Duration(seconds: 25), onTimeout: () {});
     await accounts.signOut();
     _forgetAccount();
   }
@@ -1343,10 +1432,19 @@ class AppState extends ChangeNotifier {
     final added = term.end.isAfter(_term.end)
         ? _billsDue(from: _dayAfter(_term.end), to: term.end)
         : <UpcomingCost>[];
+    // A shorter one stops reserving the months it lost. One-off costs
+    // stay: the person added those dates themselves.
+    final end = dateOnly(term.end);
+    final removed = [
+      for (final c in _upcoming)
+        if (c.billId != null && dateOnly(c.dueDate).isAfter(end)) c.id,
+    ];
     _term = term;
-    _upcoming.addAll(added);
+    _upcoming
+      ..removeWhere((c) => removed.contains(c.id))
+      ..addAll(added);
     _changed();
-    _persist(() => _repo.saveTerm(term, added: added));
+    _persist(() => _repo.saveTerm(term, added: added, removed: removed));
   }
 
   /// With [monthly], [cost] is the first month of a repeating bill, and
@@ -1574,6 +1672,11 @@ class AppState extends ChangeNotifier {
       ..clear()
       ..addAll(upcoming);
     _incomes.clear();
+    // The demo's sample people go with the demo.
+    _friends.removeWhere(
+      (f) => MockBudgetRepository.sampleFriendIds.contains(f.id),
+    );
+    _splits.removeWhere((s) => _sampleSplitIds.contains(s.id));
     _needsSetup = false;
     _changed();
     _persist(() => _repo.startTerm(term, upcoming, saved: saved));
@@ -1725,7 +1828,13 @@ class AppState extends ChangeNotifier {
   /// Deletes everything on this device and signs out. Unlike other writes
   /// this waits for the database, so nothing is left behind if it fails.
   Future<void> eraseEverything() async {
+    // First, so a sync still running can't bring the budget back.
+    await sync.forget();
+    // A save still in line would otherwise land after the erase.
+    await _lastWrite;
     await _repo.eraseEverything();
+    // Expenses said to Siri and not yet brought in.
+    await const VoiceInbox().take();
     if (accounts.current != null) {
       try {
         await accounts.signOut();
@@ -1733,11 +1842,18 @@ class AppState extends ChangeNotifier {
         debugPrint('Sign-out while erasing failed: $error');
       }
     }
-    await sync.forget();
-    _apply(await _repo.load());
+    final fresh = await _repo.load();
+    _apply(fresh);
     _user = null;
     _setSocial(null);
     _squadError = null;
+    // Nothing from before may show again: recaps, reminder settings.
+    _weekRecap = null;
+    _recapOffered = null;
+    pendingRecap.value = null;
+    _reminders = fresh.reminders;
+    _billRemindersOffered = false;
+    offerBillReminders.value = false;
     _changed();
   }
 
@@ -1810,6 +1926,30 @@ class AppState extends ChangeNotifier {
     _recompute();
     notifyListeners();
     _replanReminders();
+  }
+
+  /// Works today's numbers out again once the day has changed: the app
+  /// left open overnight, or brought back the next morning. Nothing new
+  /// was logged, but "Safe today" and Siri's copy start a new day.
+  void refreshForToday() {
+    if (_disposed) return;
+    _scheduleMidnight();
+    if (today == _snapshot.today) return;
+    _changed();
+  }
+
+  Timer? _midnight;
+
+  /// Calls [refreshForToday] just after the next local midnight, while
+  /// the app is open.
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    final now = _clock();
+    final next = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(
+      next.difference(now) + const Duration(seconds: 1),
+      refreshForToday,
+    );
   }
 
   // ------------------------------------------------------------ reminders
@@ -1949,6 +2089,7 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _replan?.cancel();
+    _midnight?.cancel();
     sync.dispose();
     unawaited(_problems.close());
     super.dispose();

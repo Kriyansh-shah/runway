@@ -77,6 +77,8 @@ class SpokenUnderstanding {
 }
 
 final _number = RegExp(r'\d[\d,]*(?:\.\d+)?');
+final _cents = RegExp(r'\s*cents?\b', caseSensitive: false);
+final _refund = RegExp(r'[-−–]\s*\$?\s*$');
 
 /// The model's JSON [reply] as an [UnderstoodSpend], checked against what
 /// was actually [said]: its amount is kept only if that number was said
@@ -100,9 +102,13 @@ UnderstoodSpend? parseUnderstanding(
   }
   if (decoded is! Map<String, Object?>) return null;
 
+  // "75 cents" said 0.75, not 75. A refund ("-5 dollars") isn't spending,
+  // so its number doesn't count.
   final saidNumbers = [
     for (final m in _number.allMatches(said))
-      double.parse(m.group(0)!.replaceAll(',', '')),
+      if (!_refund.hasMatch(said.substring(0, m.start)))
+        double.parse(m.group(0)!.replaceAll(',', '')) /
+            (_cents.matchAsPrefix(said, m.end) == null ? 1 : 100),
     ?SpokenExpense.parse(said).amount,
   ];
   final amount = switch (decoded['amount']) {

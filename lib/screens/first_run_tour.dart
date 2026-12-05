@@ -152,6 +152,14 @@ class _FirstRunTourState extends State<FirstRunTour>
   }
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _announce(0);
+    });
+  }
+
+  @override
   void dispose() {
     _glide.dispose();
     _pulse.dispose();
@@ -166,6 +174,13 @@ class _FirstRunTourState extends State<FirstRunTour>
     return topLeft & target.size;
   }
 
+  /// A light tap you can feel as each spot lights up. Not from the hello
+  /// page: it shows by itself, and its button already taps.
+  void _announce(int page) {
+    if (_page == 0) return;
+    HapticFeedback.lightImpact();
+  }
+
   Future<void> _goTo(int page) async {
     if (_moving) return;
     if (page > _last) {
@@ -173,13 +188,13 @@ class _FirstRunTourState extends State<FirstRunTour>
       widget.onDone(TourProgress.seen);
       return;
     }
-    HapticFeedback.selectionClick();
     final stop = page >= 1 && page <= _stops.length ? _stops[page - 1] : null;
     if (stop == null) {
       setState(() {
         _page = page;
         _from = _to = null;
       });
+      _announce(page);
       return;
     }
     _moving = true;
@@ -200,6 +215,7 @@ class _FirstRunTourState extends State<FirstRunTour>
       // Not on screen (a switched-off tab): skip it.
       return _goTo(page + 1);
     }
+    _announce(page);
     setState(() {
       _page = page;
       _from = _to == null
@@ -284,7 +300,7 @@ class _FirstRunTourState extends State<FirstRunTour>
           ),
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 6, 8, 0),
+              padding: const EdgeInsets.fromLTRB(64, 6, 8, 0),
               child: Row(
                 children: [
                   Text(
@@ -340,10 +356,14 @@ class _FirstRunTourState extends State<FirstRunTour>
     );
   }
 
-  String _hello() {
+  String? get _firstName {
     final name = AppScope.read(context).user?.name.trim().split(' ').first;
-    final hey = name == null || name.isEmpty ? 'hey there!' : 'hey $name!';
-    return '$hey\nwant a quick tour?';
+    return name == null || name.isEmpty ? null : name;
+  }
+
+  String _hello() {
+    final name = _firstName;
+    return '${name == null ? 'hey there!' : 'hey $name!'}\nwant a quick tour?';
   }
 }
 

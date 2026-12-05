@@ -2,6 +2,7 @@
 // turn, moved on by tapping the lit part. Runs as the App Store 1.0 build
 // (Friends tab, no squads).
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:runway/app/app_state.dart';
 import 'package:runway/app/auth.dart';
@@ -11,6 +12,7 @@ import 'package:runway/app/repository.dart';
 import 'package:runway/main.dart';
 import 'package:runway/screens/first_run_tour.dart';
 import 'package:runway/screens/settings_screen.dart';
+import 'package:runway/widgets/celebrations.dart';
 import 'package:runway/widgets/pressable.dart';
 
 /// The app has endless ambient animations, so pumpAndSettle never returns.
@@ -138,5 +140,54 @@ void main() {
     await settle(tester);
     expect(find.text('hey Maya!\nwant a quick tour?'), findsOneWidget);
     expect(find.text('No thanks'), findsOneWidget);
+  });
+
+  group('vibration', () {
+    /// Haptic taps the tour asked the phone for.
+    List<String> recordHaptics(WidgetTester tester) {
+      final taps = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'HapticFeedback.vibrate') {
+            taps.add(call.arguments as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      return taps;
+    }
+
+    testWidgets('a light tap as each spot lights up, a firmer one at the end', (
+      tester,
+    ) async {
+      final taps = recordHaptics(tester);
+      await launch(tester);
+      // The hello shows by itself, without a buzz.
+      expect(taps, isEmpty);
+      // Show me: one tap, from the button.
+      await tester.tap(find.text('Show me'));
+      await settle(tester);
+      expect(taps, ['HapticFeedbackType.lightImpact']);
+      // Tapping the lit spot moves on with one tap of its own.
+      await tester.tapAt(tester.getCenter(find.byKey(homeRingKey)));
+      await settle(tester);
+      expect(taps, [
+        'HapticFeedbackType.lightImpact',
+        'HapticFeedbackType.lightImpact',
+      ]);
+    });
+
+    testWidgets('no sound controls anywhere', (tester) async {
+      await launch(tester);
+      expect(find.bySemanticsLabel('Mute the tour'), findsNothing);
+      expect(find.bySemanticsLabel('Turn tour sound on'), findsNothing);
+    });
   });
 }

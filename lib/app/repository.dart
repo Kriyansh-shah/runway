@@ -43,8 +43,13 @@ abstract interface class BudgetRepository {
   Future<void> splitBill(List<BillSplit> splits, Expense? myShare);
   Future<void> settleSplit(String splitId);
 
-  /// Saves the edited term; [added] are bills reserved for days it gained.
-  Future<void> saveTerm(Term term, {List<UpcomingCost> added = const []});
+  /// Saves the edited term; [added] are bills reserved for days it gained,
+  /// [removed] the ids of bill months after a new, earlier end.
+  Future<void> saveTerm(
+    Term term, {
+    List<UpcomingCost> added = const [],
+    List<String> removed = const [],
+  });
   Future<void> addUpcomingCost(UpcomingCost cost);
 
   /// Saves a one-off cost's new name, amount or due date.
@@ -80,7 +85,8 @@ abstract interface class BudgetRepository {
   /// Replaces the current term with the user's own: the old term (and its
   /// expenses) is archived with [saved] kept of its savings goal, repeating
   /// bills are stopped, and [term] starts empty with [upcoming] reserved.
-  /// Setup asks for a savings goal, so Home stops asking.
+  /// Setup asks for a savings goal, so Home stops asking. The demo's sample
+  /// friends and IOUs are removed.
   Future<void> startTerm(
     Term term,
     List<UpcomingCost> upcoming, {
@@ -148,6 +154,12 @@ abstract interface class BudgetRepository {
   /// [SnapshotTooNewException] for a snapshot from a newer app version.
   Future<void> importSnapshot(Map<String, Object?> snapshot);
 
+  /// A random ID for this device's database, made the first time it's
+  /// asked for and kept on this device only (never synced). Erasing
+  /// everything (or reinstalling) gives a new one, which tells budget sync
+  /// its saved progress belongs to a budget that's gone.
+  Future<String> syncInstanceId();
+
   /// IDs of expenses made from friends' splits (`sx-…`), deleted ones
   /// included, so a split you deleted from your budget isn't added again.
   Future<Set<String>> sharedExpenseIds();
@@ -156,6 +168,16 @@ abstract interface class BudgetRepository {
 /// A synced budget saved by a newer version of Runway.
 class SnapshotTooNewException implements Exception {
   const SnapshotTooNewException();
+}
+
+/// A change to something that isn't in the database (anymore), so nothing
+/// was saved. Reported like any failed save.
+class NothingToUpdateException implements Exception {
+  const NothingToUpdateException(this.what);
+  final String what;
+
+  @override
+  String toString() => 'NothingToUpdateException: no $what to update';
 }
 
 /// Nothing is saved: every launch starts from the same demo data.
@@ -221,6 +243,7 @@ class MockBudgetRepository implements BudgetRepository {
   Future<void> saveTerm(
     Term term, {
     List<UpcomingCost> added = const [],
+    List<String> removed = const [],
   }) async {}
 
   @override
@@ -318,7 +341,17 @@ class MockBudgetRepository implements BudgetRepository {
   Future<void> setTourProgress(TourProgress progress) async => _tour = progress;
 
   @override
-  Future<void> eraseEverything() async => _user = null;
+  Future<void> eraseEverything() async {
+    _user = null;
+    _instanceId = null;
+  }
+
+  String? _instanceId;
+  static int _instances = 0;
+
+  @override
+  Future<String> syncInstanceId() async =>
+      _instanceId ??= 'mock-${_instances++}';
 
   /// The last snapshot imported, so tests can export it again.
   Map<String, Object?> snapshot = const {'schema': 0, 'tables': {}};
@@ -333,6 +366,11 @@ class MockBudgetRepository implements BudgetRepository {
   /// Total of the seeded past expenses. Tuned so the demo lands at
   /// "14 days short" with today's coffee included.
   static const seededTotal = 1170.0;
+
+  /// The demo's sample friends and IOUs (see [seed]). Nobody real: they're
+  /// removed when the person sets up their own budget.
+  static const sampleFriendIds = {'maya', 'aarav', 'jules'};
+  static const sampleSplitIds = {'pizza', 'wifi'};
 
   /// Deterministic demo data relative to [now].
   static BudgetData seed(DateTime now) {

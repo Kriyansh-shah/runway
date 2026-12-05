@@ -163,14 +163,13 @@ Deno.serve(async (req) => {
 
   let body: Record<string, unknown> = {};
   try {
-    body = await req.json();
+    const parsed = await req.json();
+    // Anything but an object (null, a number…) counts as no body.
+    if (parsed && typeof parsed === "object") body = parsed;
   } catch {
     // No body: an older app version, or a Google account.
   }
   const appleCode = body["apple_authorization_code"];
-  if (typeof appleCode === "string" && appleCode.length > 0) {
-    await revokeApple(appleCode);
-  }
 
   const { error: deleteError } = await admin.auth.admin.deleteUser(
     data.user.id,
@@ -178,6 +177,12 @@ Deno.serve(async (req) => {
   if (deleteError) {
     console.error("deleteUser failed", deleteError.message);
     return json(500, { error: "Couldn't delete the account" });
+  }
+  // Only once the account is really gone, so a failed delete never leaves
+  // someone with an account Apple no longer links to. The code from Apple
+  // stays valid for five minutes, plenty for this.
+  if (typeof appleCode === "string" && appleCode.length > 0) {
+    await revokeApple(appleCode);
   }
   return json(200, { deleted: true });
 });

@@ -75,6 +75,7 @@ class LocalSyncState {
     required this.salt,
     required this.version,
     this.changedAt,
+    this.instanceId,
   });
 
   final String userId;
@@ -89,16 +90,26 @@ class LocalSyncState {
   /// When this device last changed the budget without uploading it yet.
   final DateTime? changedAt;
 
+  /// The local budget database this belongs to (see
+  /// [BudgetSyncController.instanceId]). Null when saved by a version of
+  /// Runway from before it was remembered.
+  final String? instanceId;
+
   bool get dirty => changedAt != null;
 
-  LocalSyncState copyWith({int? version, DateTime? changedAt, bool? clean}) =>
-      LocalSyncState(
-        userId: userId,
-        key: key,
-        salt: salt,
-        version: version ?? this.version,
-        changedAt: clean == true ? null : changedAt ?? this.changedAt,
-      );
+  LocalSyncState copyWith({
+    int? version,
+    DateTime? changedAt,
+    bool? clean,
+    String? instanceId,
+  }) => LocalSyncState(
+    userId: userId,
+    key: key,
+    salt: salt,
+    version: version ?? this.version,
+    changedAt: clean == true ? null : changedAt ?? this.changedAt,
+    instanceId: instanceId ?? this.instanceId,
+  );
 
   Map<String, Object?> toJson() => {
     'userId': userId,
@@ -106,6 +117,7 @@ class LocalSyncState {
     'salt': salt,
     'version': version,
     'changedAt': changedAt?.toUtc().toIso8601String(),
+    'instanceId': instanceId,
   };
 
   static LocalSyncState fromJson(Map<String, Object?> json) => LocalSyncState(
@@ -116,10 +128,12 @@ class LocalSyncState {
     changedAt: json['changedAt'] == null
         ? null
         : DateTime.parse(json['changedAt'] as String),
+    instanceId: json['instanceId'] as String?,
   );
 }
 
 abstract interface class LocalSyncStore {
+  /// Throws [CorruptSyncStateException] when what's saved can't be read.
   Future<LocalSyncState?> read();
   Future<void> write(LocalSyncState state);
   Future<void> clear();
@@ -169,8 +183,36 @@ class SyncException implements Exception {
   const SyncException(this.message);
   final String message;
 
+  /// The synced copy was saved by a newer version of Runway.
+  static const updateNeeded = SyncException(
+    'Update Runway to keep syncing. Your budget was synced from a newer '
+    'version.',
+  );
+
+  /// The synced copy is damaged.
+  static const unreadable = SyncException(
+    'Couldn\'t read the synced copy. To replace it with this device\'s '
+    'budget, turn sync off on every device, then on again.',
+  );
+
   @override
   String toString() => message;
+}
+
+/// What this device saved about sync is damaged. It's forgotten, and the
+/// passphrase is asked for again.
+class CorruptSyncStateException implements Exception {
+  const CorruptSyncStateException(this.cause);
+  final Object cause;
+
+  @override
+  String toString() => 'Saved sync state unreadable: $cause';
+}
+
+/// Sync was forgotten (signed out, erased) while a task was running: the
+/// task stops without saving anything.
+class _Forgotten implements Exception {
+  const _Forgotten();
 }
 
 /// PBKDF2 to turn the passphrase into a key, AES-256-GCM to seal the
@@ -223,27 +265,43 @@ class BudgetCipher {
     );
   }
 
-  /// Throws [WrongPassphraseException] when [key] doesn't fit.
+  /// Throws [WrongPassphraseException] when [key] doesn't fit, and
+  /// [SyncException.unreadable] when the copy isn't one at all.
   Future<Map<String, Object?>> open(
     EncryptedBudget budget, {
     required String key,
     required String userId,
   }) async {
-    final bytes = base64Decode(budget.ciphertext);
-    if (bytes.length < 16) throw const WrongPassphraseException();
+    final List<int> bytes;
+    final List<int> nonce;
     try {
-      final plain = await _aes.decrypt(
+      bytes = base64Decode(budget.ciphertext);
+      nonce = base64Decode(budget.nonce);
+    } on FormatException {
+      throw SyncException.unreadable;
+    }
+    if (bytes.length < 16) throw const WrongPassphraseException();
+    final List<int> plain;
+    try {
+      plain = await _aes.decrypt(
         SecretBox(
           bytes.sublist(0, bytes.length - 16),
-          nonce: base64Decode(budget.nonce),
+          nonce: nonce,
           mac: Mac(bytes.sublist(bytes.length - 16)),
         ),
         secretKey: SecretKey(base64Decode(key)),
         aad: utf8.encode(userId),
       );
-      return (jsonDecode(utf8.decode(plain)) as Map).cast<String, Object?>();
     } on SecretBoxAuthenticationError {
       throw const WrongPassphraseException();
+    } on ArgumentError {
+      // A nonce of the wrong length.
+      throw SyncException.unreadable;
+    }
+    try {
+      return (jsonDecode(utf8.decode(plain)) as Map).cast<String, Object?>();
+    } on Object {
+      throw SyncException.unreadable;
     }
   }
 }
@@ -278,6 +336,10 @@ String? validatePassphrase(String passphrase) {
   return null;
 }
 
+/// The app schema a snapshot was saved with (0 when it doesn't say).
+int _schemaOf(Map<String, Object?> snapshot) =>
+    snapshot['schema'] is int ? snapshot['schema'] as int : 0;
+
 /// Runs sync for one device: uploads after local changes (a few seconds
 /// later, so a burst of edits is one upload), downloads newer copies, and
 /// settles the case where both changed by keeping the most recent.
@@ -288,6 +350,8 @@ class BudgetSyncController extends ChangeNotifier {
     required this.exportBudget,
     required this.importBudget,
     required this.userId,
+    this.instanceId,
+    this.needsSetup,
     this.cipher = const BudgetCipher(),
     this.uploadDelay = const Duration(seconds: 4),
     DateTime Function()? clock,
@@ -297,10 +361,26 @@ class BudgetSyncController extends ChangeNotifier {
   final LocalSyncStore local;
   final BudgetCipher cipher;
   final Future<Map<String, Object?>> Function() exportBudget;
-  final Future<void> Function(Map<String, Object?> snapshot) importBudget;
+
+  /// Replaces this device's budget with [snapshot], unless `stale()` says
+  /// it changed here since sync looked (checked once pending saves are
+  /// done). Returns whether it replaced it.
+  final Future<bool> Function(
+    Map<String, Object?> snapshot,
+    bool Function() stale,
+  )
+  importBudget;
 
   /// The signed-in account, or null.
   final String? Function() userId;
+
+  /// A random ID for this device's budget database, made with it. Sync's
+  /// saved state (in the Keychain, which can outlive a deleted app) only
+  /// counts for the database it was saved with. Null: not checked.
+  final Future<String> Function()? instanceId;
+
+  /// Whether this device's budget is still waiting for setup.
+  final bool Function()? needsSetup;
   final Duration uploadDelay;
   final DateTime Function() _clock;
 
@@ -312,39 +392,64 @@ class BudgetSyncController extends ChangeNotifier {
   Future<void> _queue = Future.value();
   bool _disposed = false;
 
+  /// Counts local changes, so a check can tell whether one happened while
+  /// it was downloading.
+  int _edits = 0;
+
+  /// Goes up when sync is forgotten; tasks started before then stop.
+  int _generation = 0;
+  int _taskGeneration = 0;
+
+  /// Shown through [error] after a sync that worked but had to drop one
+  /// side's changes.
+  String? _notice;
+
   SyncStatus get status => _status;
 
   /// When this device last matched the synced copy.
   DateTime? get lastSynced => _lastSynced;
 
-  /// Why the last sync didn't work, if it didn't. Cleared on success.
+  /// Why the last sync didn't work, if it didn't (or what it had to
+  /// replace). Cleared on the next sync that works.
   String? get error => _error;
   bool get busy => _busy;
 
   /// Runs [task] after any sync work already going, one at a time.
-  Future<T> _serial<T>(Future<T> Function() task) {
-    final result = _queue.then((_) => task());
+  Future<void> _serial(Future<void> Function() task) {
+    final result = _queue.then((_) {
+      _taskGeneration = _generation;
+      return task();
+    });
     _queue = result.then<void>((_) {}, onError: (_) {});
     return result;
   }
 
-  Future<T> _run<T>(Future<T> Function() task) => _serial(() async {
+  /// Stops the running task if sync was forgotten since it started.
+  void _stillCurrent() {
+    if (_taskGeneration != _generation) throw const _Forgotten();
+  }
+
+  Future<void> _run(Future<void> Function() task) => _serial(() async {
     _busy = true;
     _notify();
     try {
-      final value = await task();
-      _error = null;
-      return value;
-    } on WrongPassphraseException {
-      rethrow;
-    } on SyncException catch (e) {
-      _error = e.message;
-      rethrow;
+      await task();
+      _error = _notice;
     } on Object catch (e) {
+      if (e is _Forgotten || _taskGeneration != _generation) {
+        // Signed out or erased meanwhile: nothing left to report.
+        return;
+      }
+      if (e is WrongPassphraseException) rethrow;
+      if (e is SyncException) {
+        _error = e.message;
+        rethrow;
+      }
       debugPrint('Budget sync failed: $e');
       _error = 'Couldn\'t sync. Check your connection; it\'ll try again.';
       throw SyncException(_error!);
     } finally {
+      _notice = null;
       _busy = false;
       _notify();
     }
@@ -352,6 +457,23 @@ class BudgetSyncController extends ChangeNotifier {
 
   void _notify() {
     if (!_disposed) notifyListeners();
+  }
+
+  /// The saved state, or null when there's none. A damaged one is cleared,
+  /// so the passphrase is asked for again instead of failing forever.
+  Future<LocalSyncState?> _readState() async {
+    try {
+      return await local.read();
+    } on CorruptSyncStateException catch (e) {
+      debugPrint('$e');
+      await local.clear();
+      return null;
+    }
+  }
+
+  Future<void> _save(LocalSyncState state) async {
+    _stillCurrent();
+    await local.write(state);
   }
 
   /// Brings this device and the synced copy together. Safe to call any
@@ -366,8 +488,9 @@ class BudgetSyncController extends ChangeNotifier {
   }
 
   Future<void> _check() async {
+    final edits = _edits;
     final user = userId();
-    var state = await local.read();
+    var state = await _readState();
     if (user == null) {
       _status = SyncStatus.off;
       return;
@@ -376,7 +499,9 @@ class BudgetSyncController extends ChangeNotifier {
       await local.clear();
       state = null;
     }
+    if (state != null) state = await _belongsHere(state);
     final remote = await store.info();
+    _stillCurrent();
     if (state == null) {
       _status = remote == null ? SyncStatus.off : SyncStatus.needsPassphrase;
       return;
@@ -395,45 +520,49 @@ class BudgetSyncController extends ChangeNotifier {
     }
     _status = SyncStatus.on;
     if (remote.version != state.version) {
-      final mineIsNewer =
-          state.dirty && state.changedAt!.isAfter(remote.updatedAt);
-      if (mineIsNewer) {
-        await _upload(state, expectedVersion: remote.version);
-      } else {
-        await _download(state);
-      }
+      await _catchUp(state, edits);
     } else if (state.dirty) {
+      // The copy is the one this device last saw, so it's from a schema
+      // this version can write over.
       await _upload(state, expectedVersion: state.version);
     }
+    _stillCurrent();
     _lastSynced = _clock();
   }
 
-  Future<void> _upload(
-    LocalSyncState state, {
-    required int? expectedVersion,
-  }) async {
-    final startedAt = _clock();
-    final sealed = await cipher.seal(
-      await exportBudget(),
-      key: state.key,
-      salt: state.salt,
-      userId: state.userId,
-    );
-    final info = await store.upload(sealed, expectedVersion: expectedVersion);
-    if (info == null) {
-      // Another device saved in between: start over from the top.
-      return _check();
+  /// [state], if it was saved for this device's budget database; null
+  /// (and forgotten) if not.
+  ///
+  /// The Keychain can outlive a deleted app while the database doesn't:
+  /// after a reinstall the saved state describes a budget that's gone, and
+  /// trusting it would upload the empty new one over the synced copy. So
+  /// such a device starts over like a new one, and offers to unlock.
+  Future<LocalSyncState?> _belongsHere(LocalSyncState state) async {
+    final idOf = instanceId;
+    if (idOf == null) return state;
+    if (needsSetup?.call() ?? false) {
+      // A budget that was never set up isn't one sync saved anything for.
+      await local.clear();
+      return null;
     }
-    final now = await local.read() ?? state;
-    final changedSince =
-        now.changedAt != null && now.changedAt!.isAfter(startedAt);
-    await local.write(
-      now.copyWith(version: info.version, clean: !changedSince),
-    );
+    final here = await idOf();
+    if (state.instanceId == here) return state;
+    if (state.instanceId == null) {
+      // Saved before Runway remembered the database; this set-up budget
+      // is the one it was syncing.
+      final adopted = state.copyWith(instanceId: here);
+      await _save(adopted);
+      return adopted;
+    }
+    await local.clear();
+    return null;
   }
 
-  Future<void> _download(LocalSyncState state) async {
+  /// The synced copy moved on since this device last saw it: bring it here,
+  /// or, if this device changed more recently, upload over it.
+  Future<void> _catchUp(LocalSyncState state, int edits) async {
     final found = await store.download();
+    _stillCurrent();
     if (found == null) return;
     final (budget, info) = found;
     final snapshot = await cipher.open(
@@ -441,8 +570,92 @@ class BudgetSyncController extends ChangeNotifier {
       key: state.key,
       userId: state.userId,
     );
-    await importBudget(snapshot);
-    await local.write(state.copyWith(version: info.version, clean: true));
+    final mineIsNewer = state.dirty && state.changedAt!.isAfter(info.updatedAt);
+    if (mineIsNewer) {
+      _notice =
+          'Changes from another device were replaced by newer ones made '
+          'here.';
+      return _upload(
+        state,
+        expectedVersion: info.version,
+        remoteSchema: _schemaOf(snapshot),
+      );
+    }
+    final replaced = await _import(snapshot, edits: edits);
+    _stillCurrent();
+    if (!replaced) {
+      // Changed here while the copy was downloading: those edits are now
+      // the most recent change, so they're kept and uploaded instead of
+      // being wiped by the import.
+      final now = state.copyWith(changedAt: _clock());
+      await _save(now);
+      _notice =
+          'Changes from another device were replaced by newer ones made '
+          'here.';
+      return _upload(
+        now,
+        expectedVersion: info.version,
+        remoteSchema: _schemaOf(snapshot),
+      );
+    }
+    if (state.dirty) {
+      // Both changed and the other device's change is newer. Most recent
+      // wins; say so rather than dropping this device's edits silently.
+      _notice =
+          'Newer changes from another device replaced edits made here '
+          'while offline.';
+    }
+    await _save(state.copyWith(version: info.version, clean: true));
+  }
+
+  /// Hands [snapshot] to [importBudget]. With [edits], it's skipped if
+  /// this device changed since [_edits] was that.
+  Future<bool> _import(Map<String, Object?> snapshot, {int? edits}) async {
+    try {
+      return await importBudget(
+        snapshot,
+        () =>
+            (edits != null && _edits != edits) ||
+            _taskGeneration != _generation,
+      );
+    } on SyncException {
+      rethrow;
+    } on Object catch (e) {
+      debugPrint('Synced copy not imported: $e');
+      throw SyncException.unreadable;
+    }
+  }
+
+  /// Uploads this device's budget. With [remoteSchema], the copy it
+  /// replaces was saved with that schema: a newer one than this version
+  /// knows is never written over, since an older snapshot would wipe
+  /// what's in the newer tables for every device.
+  Future<void> _upload(
+    LocalSyncState state, {
+    required int? expectedVersion,
+    int? remoteSchema,
+  }) async {
+    final startedAt = _clock();
+    final snapshot = await exportBudget();
+    if (remoteSchema != null && remoteSchema > _schemaOf(snapshot)) {
+      throw SyncException.updateNeeded;
+    }
+    final sealed = await cipher.seal(
+      snapshot,
+      key: state.key,
+      salt: state.salt,
+      userId: state.userId,
+    );
+    final info = await store.upload(sealed, expectedVersion: expectedVersion);
+    _stillCurrent();
+    if (info == null) {
+      // Another device saved in between: start over from the top.
+      return _check();
+    }
+    final now = await _readState() ?? state;
+    final changedSince =
+        now.changedAt != null && now.changedAt!.isAfter(startedAt);
+    await _save(now.copyWith(version: info.version, clean: !changedSince));
   }
 
   /// Turns sync on with a new [passphrase] when the account has no synced
@@ -457,8 +670,9 @@ class BudgetSyncController extends ChangeNotifier {
       salt: salt,
       version: 0,
       changedAt: _clock(),
+      instanceId: await instanceId?.call(),
     );
-    await local.write(state);
+    await _save(state);
     _status = SyncStatus.on;
     await _upload(state, expectedVersion: null);
     _lastSynced = _clock();
@@ -479,13 +693,19 @@ class BudgetSyncController extends ChangeNotifier {
     }
     final (budget, info) = found;
     final snapshot = await cipher.open(budget, key: key, userId: user);
-    await importBudget(snapshot);
-    await local.write(
+    _stillCurrent();
+    // Asked for, so it replaces this device's budget whatever changed
+    // here; only a save still in flight can hold it up.
+    if (!await _import(snapshot)) {
+      throw const SyncException('Your budget was still saving. Try again.');
+    }
+    await _save(
       LocalSyncState(
         userId: user,
         key: key,
         salt: remote.salt,
         version: info.version,
+        instanceId: await instanceId?.call(),
       ),
     );
     _status = SyncStatus.on;
@@ -513,41 +733,62 @@ class BudgetSyncController extends ChangeNotifier {
   });
 
   /// This device's budget changed: upload it shortly.
+  ///
+  /// The change is recorded whenever this device has sync set up, even
+  /// before a check has reached the server (offline, or still starting),
+  /// so a synced copy that's older can't wipe it later.
   void localChanged() {
-    if (_status != SyncStatus.on) return;
+    _edits++;
+    final at = _clock();
+    final user = userId();
+    if (user == null) return;
     unawaited(
       _serial(() async {
-        final state = await local.read();
+        final state = await _readState();
         // The latest change time, so "most recent wins" compares the
         // right moment.
-        if (state != null) {
-          await local.write(state.copyWith(changedAt: _clock()));
+        if (state != null && state.userId == user) {
+          await _save(state.copyWith(changedAt: at));
         }
-      }),
+      }).catchError((Object _) {}),
     );
+    if (_status != SyncStatus.on) return;
     _pending?.cancel();
     _pending = Timer(uploadDelay, () => unawaited(check()));
   }
 
-  /// Uploads a pending change now instead of after [uploadDelay]. Does
-  /// nothing when no upload is waiting.
+  /// Uploads a change now instead of after [uploadDelay]: one waiting for
+  /// the timer, or one recorded while sync couldn't reach the server.
+  /// Does nothing when there's nothing to upload.
   Future<void> flush() async {
     final pending = _pending;
-    if (pending == null || !pending.isActive) return;
-    pending.cancel();
+    _pending = null;
+    final waiting = pending != null && pending.isActive;
+    pending?.cancel();
+    if (!waiting) {
+      if (userId() == null) return;
+      // In line, so a change being recorded right now counts.
+      var dirty = false;
+      await _serial(() async {
+        dirty = (await _readState())?.dirty ?? false;
+      }).catchError((Object _) {});
+      if (!dirty) return;
+    }
     await check();
   }
 
-  /// Forgets sync on this device (signed out or erased). The synced copy
-  /// stays for the next sign-in.
-  Future<void> forget() => _serial(() async {
+  /// Forgets sync on this device (signed out or erased) straight away, even
+  /// if a sync is stuck waiting on the network; that one stops without
+  /// saving anything. The synced copy stays for the next sign-in.
+  Future<void> forget() async {
+    _generation++;
     _pending?.cancel();
-    await local.clear();
     _status = SyncStatus.off;
     _lastSynced = null;
     _error = null;
     _notify();
-  });
+    await local.clear();
+  }
 
   String _requireUser() {
     final user = userId();
