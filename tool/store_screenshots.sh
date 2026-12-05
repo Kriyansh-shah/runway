@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Takes the App Store screenshots on a 6.9" iPhone and a 13" iPad
-# simulator, into build/store_screenshots/<device>/. The app runs
+# simulator, into store_screenshots/<device>/. The app runs
 # tool/screenshots/store_main.dart, which steps through the screens and
 # prints "SHOT:<name>" when one is ready.
 #
@@ -18,7 +18,7 @@ device_name() {
 }
 
 shoot() { # shoot <key>
-  local name out="build/store_screenshots/$1"
+  local name out="store_screenshots/$1"
   name=$(device_name "$1")
   local id
   id=$(xcrun simctl list devices available | grep -F "$name (" | head -1 |

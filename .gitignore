@@ -49,3 +49,4 @@ app.*.map.json
 
 # Website build (scripts/build_site.sh)
 _site/
+/store_screenshots/

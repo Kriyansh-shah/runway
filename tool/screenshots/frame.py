@@ -4,8 +4,8 @@ glowing background, at Apple's exact sizes.
     python3 -m pip install pillow   # once
     python3 tool/screenshots/frame.py iphone   # or ipad
 
-Reads build/store_screenshots/<device>/*.png (from store_screenshots.sh)
-and writes build/store_screenshots/final/<device>/1-home.png and so on.
+Reads store_screenshots/<device>/*.png (from store_screenshots.sh)
+and writes store_screenshots/final/<device>/1-home.png and so on.
 The app screen inside is the real, unedited screenshot.
 """
 
@@ -107,7 +107,7 @@ def ipad_cleanup(shot):
 
 def frame(device, name, lines, sub, index):
     width, height = SIZES[device]
-    src = ROOT / "build/store_screenshots" / device / f"{name}.png"
+    src = ROOT / "store_screenshots" / device / f"{name}.png"
     shot = Image.open(src).convert("RGBA")
     if device == "ipad":
         shot = ipad_cleanup(shot)
@@ -155,7 +155,7 @@ def frame(device, name, lines, sub, index):
         (x, y, x + shot_w - 1, y + shot_h - 1), radius,
         outline=(255, 255, 255, 40), width=3)
 
-    out = ROOT / "build/store_screenshots/final" / device
+    out = ROOT / "store_screenshots/final" / device
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"{index + 1}-{name.split('-', 1)[1]}.png"
     canvas.convert("RGB").save(path, optimize=True)
