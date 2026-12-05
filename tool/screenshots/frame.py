@@ -87,10 +87,30 @@ def rounded(img, radius):
     return out
 
 
+def ipad_cleanup(shot):
+    """The iPad simulator runs apps in a resizable window: its status bar
+    adds the date and the app's name, and there's a resize handle in the
+    bottom-right corner. Neither is part of Runway, so the status bar is
+    painted over and the handle covered with the background right next to
+    it. The app itself is untouched."""
+    w, h = shot.size
+    bar = round(h * 0.034)
+    # Paint the status bar over with the app's background just below it,
+    # keeping the space so nothing sits against the top edge.
+    strip = shot.crop((0, bar, w, bar + 1)).resize((w, bar))
+    shot.paste(strip, (0, 0))
+    size = round(w * 0.07)
+    patch = shot.crop((w - 2 * size, h - size, w - size, h))
+    shot.paste(patch, (w - size, h - size))
+    return shot
+
+
 def frame(device, name, lines, sub, index):
     width, height = SIZES[device]
     src = ROOT / "build/store_screenshots" / device / f"{name}.png"
     shot = Image.open(src).convert("RGBA")
+    if device == "ipad":
+        shot = ipad_cleanup(shot)
 
     canvas = Image.new("RGBA", (width, height), BG + (255,))
     # Glows move a little from one screenshot to the next, so the set
@@ -110,7 +130,9 @@ def frame(device, name, lines, sub, index):
               font=sub_font, fill=MUTED)
 
     # The real screen, a little smaller, running off the bottom edge.
-    shot_w = round(width * (0.80 if device == "iphone" else 0.70))
+    # On iPad the app keeps to a column, so the screen is shown bigger and
+    # runs off the bottom too, rather than showing empty space.
+    shot_w = round(width * (0.80 if device == "iphone" else 0.86))
     shot_h = round(shot.height * shot_w / shot.width)
     shot = shot.resize((shot_w, shot_h), Image.LANCZOS)
     radius = round(shot_w * 0.085)
