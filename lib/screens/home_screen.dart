@@ -223,8 +223,8 @@ class _Header extends StatelessWidget {
   final RunwaySnapshot s;
   final UserProfile? user;
 
-  String get _greeting {
-    final h = DateTime.now().hour;
+  String _greeting(BuildContext context) {
+    final h = AppScope.read(context).now.hour;
     if (h < 5) return 'Up late';
     if (h < 12) return 'Good morning';
     if (h < 18) return 'Good afternoon';
@@ -247,7 +247,7 @@ class _Header extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  user == null ? _greeting : 'Hey, ${user!.name}',
+                  user == null ? _greeting(context) : 'Hey, ${user!.name}',
                   style: AppText.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -255,7 +255,7 @@ class _Header extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   [
-                    if (user != null) _greeting,
+                    if (user != null) _greeting(context),
                     termName,
                     'Week $week',
                   ].join(' · '),
