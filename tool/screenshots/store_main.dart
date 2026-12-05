@@ -13,11 +13,14 @@ import 'package:runway/main.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final now = DateTime.now();
+  // 9:41 in the morning, to match the status bar.
+  final today = DateTime.now();
+  final now = DateTime(today.year, today.month, today.day, 9, 41);
   final state = AppState(
     repository: MockBudgetRepository(now: now),
     data: MockBudgetRepository.seed(now),
     user: const UserProfile(name: 'Alex', email: 'alex@uni.edu'),
+    clock: () => now,
   );
   // A believable semester that lasts to the end: a bit more to start with,
   // a campus job, a savings goal, and something being saved for. (Money
@@ -55,6 +58,8 @@ Future<void> main() async {
   await _wait(1200);
 
   await _tap('Coach');
+  await _tap('Boba \$6');
+  await _wait(2000);
   await _tap('Concert ticket \$60');
   await _wait(2500);
   await _shot('03-coach');

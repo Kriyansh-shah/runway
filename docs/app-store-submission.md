@@ -203,7 +203,7 @@ GitHub. If you add one, add it to both pages.
 | Field | What to enter |
 | --- | --- |
 | Platforms | **iOS** |
-| Name | **Runway** (30 characters max). If it's taken, use **Runway: Student Budget** |
+| Name | **Runway: Student Budget** ("Runway" alone was taken; under the icon it still says Runway) |
 | Primary language | English (U.S.) |
 | Bundle ID | **com.kriyanshshah.runway** (it appears after step 2) |
 | SKU | `runway-ios` (anything; never shown) |
@@ -285,10 +285,11 @@ Optional reminders the day before a bill is due, an evening check-in if you have
 Made by a student, for students.
 ```
 
-**Keywords** (100 max, commas, no spaces; this is 99):
+**Keywords** (100 max, commas, no spaces; this is 99). "student" and
+"budget" are already in the app's name, so they aren't repeated here:
 
 ```
-budget,student,college,semester,money,spending,daily,allowance,expense,tracker,savings,siri,planner
+college,semester,money,spending,daily,allowance,expense,tracker,savings,siri,planner,split,roommate
 ```
 
 **Support URL:** `https://kriyansh-shah.github.io/runway/support.html`
