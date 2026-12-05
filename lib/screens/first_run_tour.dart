@@ -8,11 +8,9 @@ import '../app/budget_math.dart';
 import '../app/features.dart';
 import '../app/models.dart';
 import '../app/theme.dart';
-import '../app/tour_audio.dart';
 import '../widgets/celebrations.dart';
 import '../widgets/gradient_button.dart';
 import '../widgets/mochi.dart';
-import '../widgets/ph_icons.dart';
 import '../widgets/pressable.dart';
 
 /// What the tour points at, besides the ring ([homeRingKey]).
@@ -139,12 +137,6 @@ class _FirstRunTourState extends State<FirstRunTour>
     duration: const Duration(milliseconds: 1500),
   );
 
-  /// The sound before muting from the tour, to bring back on unmute.
-  TourSound _unmuted = TourSound.chimes;
-
-  /// Kept to stop the sound when the tour closes.
-  late TourAudio _audio;
-
   int get _last => _stops.length + 1;
   _Stop? get _stop =>
       _page >= 1 && _page <= _stops.length ? _stops[_page - 1] : null;
@@ -152,7 +144,6 @@ class _FirstRunTourState extends State<FirstRunTour>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _audio = AppScope.read(context).tourAudio;
     if (Motion.reduced(context)) {
       _pulse.stop();
     } else if (!_pulse.isAnimating) {
@@ -170,7 +161,6 @@ class _FirstRunTourState extends State<FirstRunTour>
 
   @override
   void dispose() {
-    _audio.stop();
     _glide.dispose();
     _pulse.dispose();
     super.dispose();
@@ -184,29 +174,11 @@ class _FirstRunTourState extends State<FirstRunTour>
     return topLeft & target.size;
   }
 
-  /// A chime as each page appears, unless the sound is off.
+  /// A light tap you can feel as each spot lights up. Not from the hello
+  /// page: it shows by itself, and its button already taps.
   void _announce(int page) {
-    final state = AppScope.read(context);
-    final audio = state.tourAudio;
-    if (state.tourSound.sound == TourSound.off) {
-      audio.stop();
-      return;
-    }
-    final stop = page >= 1 && page <= _stops.length ? _stops[page - 1] : null;
-    audio.cue(stop == null ? TourCue.sparkle : TourCue.chime);
-  }
-
-  void _toggleSound() {
-    final state = AppScope.read(context);
-    final now = state.tourSound;
-    if (now.sound == TourSound.off) {
-      state.setTourSound(now.copyWith(sound: _unmuted));
-      _announce(_page);
-    } else {
-      _unmuted = now.sound;
-      state.setTourSound(now.copyWith(sound: TourSound.off));
-      state.tourAudio.stop();
-    }
+    if (_page == 0) return;
+    HapticFeedback.lightImpact();
   }
 
   Future<void> _goTo(int page) async {
@@ -216,7 +188,6 @@ class _FirstRunTourState extends State<FirstRunTour>
       widget.onDone(TourProgress.seen);
       return;
     }
-    HapticFeedback.selectionClick();
     final stop = page >= 1 && page <= _stops.length ? _stops[page - 1] : null;
     if (stop == null) {
       setState(() {
@@ -379,16 +350,6 @@ class _FirstRunTourState extends State<FirstRunTour>
                       go: 'Start using Runway',
                       onGo: () => _goTo(_last + 1),
                     ),
-            ),
-          ),
-        if (AppScope.of(context).tourAudio.supported)
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 0, 0),
-              child: _SpeakerButton(
-                on: AppScope.of(context).tourSound.sound != TourSound.off,
-                onTap: _toggleSound,
-              ),
             ),
           ),
       ],
@@ -657,32 +618,4 @@ class _ScribblePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ScribblePainter old) => old.t != t;
-}
-
-class _SpeakerButton extends StatelessWidget {
-  const _SpeakerButton({required this.on, required this.onTap});
-  final bool on;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Pressable(
-      onTap: onTap,
-      semanticLabel: on ? 'Mute the tour' : 'Turn tour sound on',
-      child: Container(
-        margin: const EdgeInsets.all(6),
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Icon(
-          on ? PhIcons.speakerHigh : PhIcons.speakerSlash,
-          size: 20,
-          color: on ? AppColors.text : AppColors.muted,
-        ),
-      ),
-    );
-  }
 }

@@ -20,8 +20,6 @@ abstract interface class BudgetRepository {
   /// Kept on this device only, like the app lock.
   Future<void> setReminders(ReminderSettings settings);
 
-  Future<void> setTourSound(TourSoundSettings settings);
-
   Future<void> addExpense(Expense expense);
 
   /// Saves new amount, category, need/want and note; the date stays.
@@ -206,9 +204,6 @@ class MockBudgetRepository implements BudgetRepository {
 
   @override
   Future<void> setReminders(ReminderSettings settings) async {}
-
-  @override
-  Future<void> setTourSound(TourSoundSettings settings) async {}
 
   @override
   Future<void> addExpense(Expense expense) async {

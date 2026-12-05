@@ -440,7 +440,6 @@ class BudgetData {
     this.needsSetup = false,
     this.appLock = false,
     this.reminders = const ReminderSettings(),
-    this.tourSound = const TourSoundSettings(),
   });
 
   final Term term;
@@ -480,9 +479,6 @@ class BudgetData {
 
   /// Reminders turned on on this device.
   final ReminderSettings reminders;
-
-  /// What the tour sounds like on this device.
-  final TourSoundSettings tourSound;
 }
 
 /// Which reminders the person turned on, on this device.
@@ -537,35 +533,4 @@ enum TourProgress {
 
   /// Finished or skipped; only Settings shows it again.
   seen,
-}
-
-/// What the first-run tour sounds like.
-enum TourSound {
-  off('No sound'),
-  chimes('Chimes');
-
-  const TourSound(this.label);
-  final String label;
-}
-
-/// The tour's sound, kept on this device: a soft chime with each tap, or
-/// nothing.
-class TourSoundSettings {
-  const TourSoundSettings({this.sound = TourSound.chimes});
-
-  final TourSound sound;
-
-  TourSoundSettings copyWith({TourSound? sound}) =>
-      TourSoundSettings(sound: sound ?? this.sound);
-
-  String encode() => sound.name;
-
-  /// Older builds could store "voice" plus a voice id; that's chimes now.
-  static TourSoundSettings decode(String? value) {
-    if (value == null) return const TourSoundSettings();
-    final name = value.split('|').first;
-    return TourSoundSettings(
-      sound: name == TourSound.off.name ? TourSound.off : TourSound.chimes,
-    );
-  }
 }

@@ -2,16 +2,17 @@
 // turn, moved on by tapping the lit part. Runs as the App Store 1.0 build
 // (Friends tab, no squads).
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:runway/app/app_state.dart';
 import 'package:runway/app/auth.dart';
 import 'package:runway/app/features.dart';
 import 'package:runway/app/models.dart';
 import 'package:runway/app/repository.dart';
-import 'package:runway/app/tour_audio.dart';
 import 'package:runway/main.dart';
 import 'package:runway/screens/first_run_tour.dart';
 import 'package:runway/screens/settings_screen.dart';
+import 'package:runway/widgets/celebrations.dart';
 import 'package:runway/widgets/pressable.dart';
 
 /// The app has endless ambient animations, so pumpAndSettle never returns.
@@ -23,21 +24,6 @@ Future<void> settle(
   for (var t = Duration.zero; t < d; t += frame) {
     await tester.pump(frame);
   }
-}
-
-/// Records what the tour asked to play.
-class _Audio implements TourAudio {
-  final cues = <TourCue>[];
-  int stops = 0;
-
-  @override
-  bool get supported => true;
-
-  @override
-  Future<void> cue(TourCue cue) async => cues.add(cue);
-
-  @override
-  Future<void> stop() async => stops++;
 }
 
 void main() {
@@ -52,8 +38,6 @@ void main() {
   Future<MockBudgetRepository> launch(
     WidgetTester tester, {
     TourProgress tour = TourProgress.notSeen,
-    TourAudio audio = const NoTourAudio(),
-    TourSound sound = TourSound.chimes,
   }) async {
     tester.view.physicalSize = const Size(1290, 2796);
     tester.view.devicePixelRatio = 3;
@@ -66,8 +50,7 @@ void main() {
       data: MockBudgetRepository.seed(now),
       user: const UserProfile(name: 'Maya Lopez', email: 'maya@uni.edu'),
       clock: () => now,
-      tourAudio: audio,
-    )..setTourSound(TourSoundSettings(sound: sound));
+    );
     await tester.pumpWidget(RunwayApp(state: state, intro: false));
     await settle(tester, const Duration(seconds: 2));
     return repo;
@@ -159,68 +142,52 @@ void main() {
     expect(find.text('No thanks'), findsOneWidget);
   });
 
-  group('sound', () {
-    testWidgets('a chime with each tap, and no speaking', (tester) async {
-      final audio = _Audio();
-      await launch(tester, audio: audio);
-      expect(audio.cues, [TourCue.sparkle]);
-      await tester.tap(find.text('Show me'));
-      await settle(tester);
-      expect(audio.cues, [TourCue.sparkle, TourCue.chime]);
-    });
-
-    testWidgets('no sound stays silent', (tester) async {
-      final audio = _Audio();
-      await launch(tester, audio: audio, sound: TourSound.off);
-      await tester.tap(find.text('Show me'));
-      await settle(tester);
-      expect(audio.cues, isEmpty);
-    });
-
-    testWidgets('the speaker button mutes and brings the chimes back', (
-      tester,
-    ) async {
-      final audio = _Audio();
-      await launch(tester, audio: audio);
-      final state = AppScope.read(tester.element(find.byType(FirstRunTour)));
-      await tester.tap(find.bySemanticsLabel('Mute the tour'));
-      await settle(tester);
-      expect(state.tourSound.sound, TourSound.off);
-      expect(audio.stops, greaterThan(0));
-
-      await tester.tap(find.bySemanticsLabel('Turn tour sound on'));
-      await settle(tester);
-      expect(state.tourSound.sound, TourSound.chimes);
-      expect(audio.cues.last, TourCue.sparkle);
-    });
-
-    testWidgets('Settings turns the sound off and on', (tester) async {
-      final audio = _Audio();
-      await launch(tester, audio: audio, tour: TourProgress.seen);
-      final state = AppScope.read(tester.element(find.byType(Scaffold).first));
-      await tester.tap(
-        find.byWidgetPredicate(
-          (w) => w is Pressable && w.semanticLabel == 'Settings',
+  group('vibration', () {
+    /// Haptic taps the tour asked the phone for.
+    List<String> recordHaptics(WidgetTester tester) {
+      final taps = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'HapticFeedback.vibrate') {
+            taps.add(call.arguments as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
         ),
       );
+      return taps;
+    }
+
+    testWidgets('a light tap as each spot lights up, a firmer one at the end', (
+      tester,
+    ) async {
+      final taps = recordHaptics(tester);
+      await launch(tester);
+      // The hello shows by itself, without a buzz.
+      expect(taps, isEmpty);
+      // Show me: one tap, from the button.
+      await tester.tap(find.text('Show me'));
       await settle(tester);
-      await tester.ensureVisible(find.text('No sound'));
-      await tester.tap(find.text('No sound'));
+      expect(taps, ['HapticFeedbackType.lightImpact']);
+      // Tapping the lit spot moves on with one tap of its own.
+      await tester.tapAt(tester.getCenter(find.byKey(homeRingKey)));
       await settle(tester);
-      expect(state.tourSound.sound, TourSound.off);
-      await tester.tap(find.text('Chimes'));
-      await settle(tester);
-      expect(state.tourSound.sound, TourSound.chimes);
-      expect(audio.cues.last, TourCue.chime);
-      expect(find.text('Chimes + voice'), findsNothing);
+      expect(taps, [
+        'HapticFeedbackType.lightImpact',
+        'HapticFeedbackType.lightImpact',
+      ]);
     });
 
-    test('an older "voice" setting becomes chimes', () {
-      expect(
-        TourSoundSettings.decode('voice|com.apple.voice.Zoe').sound,
-        TourSound.chimes,
-      );
-      expect(TourSoundSettings.decode('off|').sound, TourSound.off);
+    testWidgets('no sound controls anywhere', (tester) async {
+      await launch(tester);
+      expect(find.bySemanticsLabel('Mute the tour'), findsNothing);
+      expect(find.bySemanticsLabel('Turn tour sound on'), findsNothing);
     });
   });
 }

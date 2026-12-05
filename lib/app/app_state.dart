@@ -21,7 +21,6 @@ import 'spoken_expense.dart';
 import 'spoken_understanding.dart';
 import 'split_math.dart';
 import 'squad.dart';
-import 'tour_audio.dart';
 import 'voice_inbox.dart';
 import 'week_recap.dart';
 
@@ -38,7 +37,6 @@ class AppState extends ChangeNotifier {
     this.squadService = const NoSquad(),
     this.reminderScheduler = const NoReminders(),
     this.quickLog = const NoQuickLog(),
-    this.tourAudio = const NoTourAudio(),
     BudgetBackupStore budgetBackups = const NoBudgetBackups(),
     LocalSyncStore? syncStore,
     BudgetCipher budgetCipher = const BudgetCipher(),
@@ -60,7 +58,6 @@ class AppState extends ChangeNotifier {
        _jars = [...data.jars],
        _jarDeposits = [...data.jarDeposits],
        _reminders = data.reminders,
-       _tourSound = data.tourSound,
        _appLock = data.appLock,
        _challengeStart = data.challengeStart {
     _user = user;
@@ -1761,19 +1758,6 @@ class AppState extends ChangeNotifier {
   Future<TourProgress> tourProgress() async {
     await _lastWrite;
     return _repo.tourProgress();
-  }
-
-  /// Chimes and Mochi's voice for the tour.
-  final TourAudio tourAudio;
-  TourSoundSettings _tourSound;
-  TourSoundSettings get tourSound => _tourSound;
-
-  /// What the tour sounds like on this phone. Not synced.
-  void setTourSound(TourSoundSettings settings) {
-    if (settings.sound == _tourSound.sound) return;
-    _tourSound = settings;
-    notifyListeners();
-    _persist(() => _repo.setTourSound(settings), budget: false);
   }
 
   /// The tour was finished, skipped or put off. Stays on this phone.

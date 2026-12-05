@@ -30,7 +30,6 @@ import 'app/spoken_understanding.dart';
 import 'app/supabase_squad.dart';
 // import 'app/purchase_link.dart';
 import 'app/theme.dart';
-import 'app/tour_audio.dart';
 import 'app/voice_inbox.dart';
 import 'screens/launch_intro.dart';
 import 'screens/lock_gate.dart';
@@ -105,7 +104,6 @@ Future<void> main() async {
     repository: repository,
     reminderScheduler: reminders,
     quickLog: quickLog,
-    tourAudio: PluginTourAudio(),
     data: data,
     user: user,
     accounts: accounts,
