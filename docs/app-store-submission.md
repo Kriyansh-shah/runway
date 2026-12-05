@@ -496,7 +496,7 @@ On the version page, **App Review Information**:
 - **Notes** (copy and paste):
 
 ```
-Runway needs no account. On the first screen, type any first name and tap Get started, then set up a budget: pick any end date and enter an amount (for example $3,000). Home then shows what's safe to spend today. A 30-second tour plays the first time Home opens: tap the highlighted part to move on, or tap Skip tour (top right). It can be replayed from Settings → About.
+Runway needs no account. On the first screen, type any first name and tap Get started, then set up a budget: pick any end date and enter an amount (for example $3,000). Home then shows what's safe to spend today. A 30-second tour plays the first time Home opens: tap the highlighted part to move on, or tap Skip tour (top right). It can be replayed from Settings → Tour.
 
 Things to try:
 • Tap + to log an expense (Quick Add). The mic lets you say it, e.g. "12 dollars at Chipotle".
