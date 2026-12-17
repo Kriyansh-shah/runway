@@ -368,7 +368,12 @@ h1 {
   backdrop-filter: blur(16px);
 }
 .btn.ghost:hover { background: rgba(255, 255, 255, 0.14); }
-.home .btn-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.home .btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+/* Apple's own badge, unchanged, as their guidelines ask. */
+.store-badge { display: inline-block; line-height: 0; transition: transform 0.15s ease; }
+.store-badge img { height: 54px; width: auto; }
+.store-badge:hover { transform: translateY(-1px); }
+.home-cta .btn-row { justify-content: center; }
 .section-sub { color: #B4B4BE; margin: -8px 0 22px; max-width: 36em; }
 section[id] { scroll-margin-top: 24px; }
 
